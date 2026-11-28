@@ -45,8 +45,22 @@ def test_smoothing_does_not_flicker():
     r.add(0, 1)
     assert r.add(0, 1) == (1, 0)          # just left: a person was seen in the last 3 frames
     assert r.add(0, 1) == (0, 1)          # nobody for 3 frames, the bag stayed
-    assert r.add(0, 0) == (0, 1)          # one frame without it is not enough to clear it
-    assert r.add(0, 0) == (0, 0)
+    for _ in range(5):
+        assert r.add(0, 0) == (0, 1)      # frames without it don't clear it at once
+    assert r.add(0, 0) == (0, 0)          # none of the last 6 frames shows it: gone
+
+
+def test_flickering_item_still_counts():
+    # a backpack near the score threshold, seen in every 3rd frame (as live in Velxio)
+    r = vision.Room()
+    for _ in range(6):
+        r.add(0, 0)
+    assert r.add(0, 1) == (0, 0)          # one stray detection: not yet
+    assert r.add(0, 0) == (0, 0) and r.add(0, 0) == (0, 0)
+    assert r.add(0, 1) == (0, 1)          # 2 of the last 6 frames: left behind
+    for n in (0, 0, 1, 0, 0, 1):
+        assert r.add(0, n) == (0, 1)      # stays steady
+    assert r.add(1, 0) == (1, 0)          # someone comes back: no item alert while people are inside
 
 
 def test_camera_count_overrules_board_presence(app_env):

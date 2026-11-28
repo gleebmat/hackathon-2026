@@ -104,15 +104,23 @@ class Room:
 
     def __init__(self):
         self.people = deque(maxlen=3)
-        self.items = deque(maxlen=4)
+        self.items = deque(maxlen=6)
+        self.held = 0   # items counted as left behind until no frame of the last 6 shows them
 
     def add(self, people: int, items: int) -> tuple[int, int]:
         self.people.append(people)
         self.items.append(items)
         if any(self.people):
+            self.held = 0
             return max(1, sorted(self.people)[len(self.people) // 2]), 0
+        # An item near the score threshold shows up in only every 2nd or 3rd low-res frame: 2 of the last 6 frames
+        # (~7 s in Velxio) count it, and it stays until none of the last 6 shows it. One stray detection never counts.
         seen = [n for n in self.items if n]
-        return 0, (min(seen) if len(seen) >= 3 else 0)
+        if len(seen) >= 2:
+            self.held = min(seen)
+        elif not seen:
+            self.held = 0
+        return 0, self.held
 
 
 class Vision:
