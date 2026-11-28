@@ -31,8 +31,12 @@ LINK_FILE = ROOT / "display_url.txt"     # the display's link (public while the 
 SOUNDS = ("off", "rain", "ocean", "forest", "cafe", "white", "pink", "brown")
 SELFIE_TTL = timedelta(minutes=10)
 CAMERA_FRESH = 3.0          # seconds: a selfie needs a camera frame at most this old
-OFFLINE_AFTER = 10.0        # seconds without a reading before the display window closes
-RESTART_GAP = 5.0           # seconds without a reading, then readings again: the board was (re)started
+OFFLINE_AFTER = 10.0        # seconds without a reading before the board counts as offline
+# The window closes only after a longer silence: a board in Velxio sends in bursts (the simulation runs slower than
+# real time, and Chrome slows it down further in a background tab), and with 10 s the window opened and closed every
+# few seconds.
+WINDOW_CLOSE_AFTER = 60.0
+RESTART_GAP = 30.0          # seconds without a reading, then readings again: the board was (re)started (> its bursts)
 WINDOW_SIZE = (800, 520)    # the E84 kit's 4.3" 800x480 screen plus the title bar (the page scales to any size)
 
 
@@ -137,6 +141,13 @@ def heard(room_id: str) -> None:
     board_seen[room_id] = now
 
 
+def quiet_for(room_id: str) -> float:
+    """Seconds since the board's last reading (infinite if never heard)."""
+    with lock:
+        seen = board_seen.get(room_id)
+    return float("inf") if seen is None else time.monotonic() - seen
+
+
 def online(room_id: str) -> bool:
     seen = board_seen.get(room_id)
     return seen is not None and time.monotonic() - seen <= OFFLINE_AFTER
@@ -205,7 +216,7 @@ class Launcher:
                 for room_id in list(board_seen):
                     if self.wanted(room_id):
                         self.open(room_id)
-                    elif not online(room_id) and room_id in self.windows:
+                    elif quiet_for(room_id) > WINDOW_CLOSE_AFTER and room_id in self.windows:
                         self.close(room_id)
             except Exception:   # one failed launch must not stop the windows for good
                 log.exception("display: window launch failed")

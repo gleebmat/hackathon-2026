@@ -182,6 +182,6 @@ def test_window_reopens_when_the_board_restarts(monkeypatch):
     clock_now["t"] += 1
     display.heard("Z.1.04")
     assert not launcher.wanted("Z.1.04")                                   # closed by hand: stays closed
-    clock_now["t"] += 8                                                    # board restarted (short gap)
+    clock_now["t"] += display.RESTART_GAP + 1                              # board restarted (window still listed)
     display.heard("Z.1.04")
     assert launcher.wanted("Z.1.04")                                       # opens again

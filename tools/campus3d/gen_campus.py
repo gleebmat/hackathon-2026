@@ -17,7 +17,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from shapely.affinity import rotate
-from shapely.geometry import Point, Polygon
+from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import nearest_points, polygonize, unary_union
 from shapely.validation import make_valid
 from shapely import set_precision
@@ -49,6 +49,14 @@ MIN_PIECE_WIDTH = 1.6      # m: thinner pieces too
 MAX_FILLED_HOLE = 80.0     # m2: shafts and small light wells inside a building are filled
 LINK_WIDTH = 8.0           # m: narrower parts of a building that reach another building are links (bridges,
                            # corridors); the map hides them when one building is shown on its own
+ENTRANCE_FLOORS = {"O": {0}}   # floors with doors to the outside; others: 0 and 1 (the campus slopes up to Z)
+# Entrances the door detection misses (seen on campusplan.aau.at): building, floor, x, z, outward direction.
+EXTRA_DOORS = [("V", 1, -7.2, -26.6, (1, 0)),     # V north-west: the entrance building with its stairs
+               ("O", 0, 242.0, 12.0, (0, 1)),     # Nexus: south side of the small west ground-floor part
+               ("O", 0, 261.0, 11.5, (1, 0))]     # Nexus: east side of the ground floor, near the south-east corner
+NOT_DOORS = [("Z", 0, 184.0, 96.7), ("Z", 0, 178.4, 100.6)]   # plan doors that are not entrances: the two right
+                                                             # below the main entrance
+MANUAL_DOORS = {"O"}       # buildings whose entrances are only the EXTRA_DOORS (the plan's doors there are not entrances)
 PILLARS = {"O"}            # buildings whose upper floors overhang the ground floor: legs under the overhang corners
 PILLAR_SIZE = 1.2          # m
 # Coffee and vending machines on floor 1, roughly where they are (x, z in metres); each is moved to the nearest free
@@ -111,7 +119,11 @@ def polys(geom):
 
 
 def tidy(g):
-    return set_precision(g.buffer(0.02, join_style=2).buffer(-0.02, join_style=2), 0.01)
+    g = g.buffer(0.02, join_style=2).buffer(-0.02, join_style=2)
+    try:
+        return set_precision(g, 0.01)
+    except Exception:            # GEOS can trip over rounding a tricky shape: round a repaired copy instead
+        return set_precision(make_valid(g.buffer(0)), 0.01)
 
 
 def shell_blocks(outlines, taken):
@@ -203,34 +215,62 @@ def block_union(b, floor):
     return unary_union([Polygon(x["poly"], x.get("holes", [])) for x in b["blocks"] if floor in x["floors"]])
 
 
-def outside_doors(b, doors, everything):
-    """The plan's doors to the outside, snapped onto this building's wall on their floor, facing out. Only doors at
-    ground level (floors 0 and 1; the campus slopes, the main entrance is on floor 1) and only the lowest of doors
-    stacked above each other (the upper ones open onto terraces and balconies)."""
+DOOR_HALF = 1.4          # m: half the drawn door width (2.8 m)
+DOOR_EDGE = 0.2          # m: a door keeps this far from the end of its wall
+DOOR_SPACING = 4.0       # m: doors closer than this (any building) are one entrance
+
+
+def wall_segments(g):
+    """Straight wall pieces of a footprint (outer edges and courtyard edges), long enough to hold a door."""
+    for p in (g.geoms if hasattr(g, "geoms") else [g]):
+        for ring in [p.exterior, *p.interiors]:
+            c = list(ring.coords)
+            for a, b in zip(c, c[1:]):
+                if math.dist(a, b) >= 2 * (DOOR_HALF + DOOR_EDGE):
+                    yield a, b
+
+
+def outside_doors(b, doors, everything, placed):
+    """The plan's doors to the outside (and EXTRA_DOORS), each put on a straight stretch of this building's wall on
+    its floor: not on a corner, square to the wall, facing out, with nothing built in front of its whole width, and
+    not on top of another door (`placed`: doors of all buildings so far). Only doors at ground level
+    (ENTRANCE_FLOORS; floors 0 and 1 elsewhere: the campus slopes, the main entrance is on floor 1) and only the
+    lowest of doors stacked above each other (the upper ones open onto terraces and balconies)."""
     out = []
-    for d in sorted(doors, key=lambda d: d["f"]):
-        if d["b"] != b["id"] or d["f"] not in b["floors"] or d["f"] > 1:
+    extra = [{"b": bid, "f": f, "x": x, "z": z} for bid, f, x, z, _ in EXTRA_DOORS]
+    plan_doors = [d for d in doors if d["b"] not in MANUAL_DOORS]
+    for d in sorted(extra + plan_doors, key=lambda d: d["f"]):
+        if d["b"] != b["id"] or d["f"] not in b["floors"] or d["f"] not in ENTRANCE_FLOORS.get(b["id"], {0, 1}):
             continue
         here = block_union(b, d["f"])
-        walls = here.boundary
         pt = Point(d["x"], d["z"])
-        if walls.distance(pt) > 1.5:
-            continue
-        at = walls.project(pt)
-        on = walls.interpolate(at)
-        a, c = walls.interpolate(at - 0.5), walls.interpolate(at + 0.5)
-        tx, tz = c.x - a.x, c.y - a.y
-        n = math.hypot(tx, tz) or 1
-        nx, nz = -tz / n, tx / n                      # wall normal, turned to point out of the building
-        if here.contains(Point(on.x + nx * 0.6, on.y + nz * 0.6)):
+        best = None
+        for a, c in wall_segments(here):
+            seg = LineString([a, c])
+            dist = seg.distance(pt)
+            if dist <= 1.5 and (best is None or dist < best[0]):
+                best = (dist, a, c)
+        if best is None:
+            continue                                   # no straight wall long enough near it
+        _, (ax, az), (cx, cz) = best
+        length = math.dist((ax, az), (cx, cz))
+        tx, tz = (cx - ax) / length, (cz - az) / length
+        along = min(max((d["x"] - ax) * tx + (d["z"] - az) * tz, DOOR_HALF + DOOR_EDGE), length - DOOR_HALF - DOOR_EDGE)
+        x, z = ax + tx * along, az + tz * along
+        nx, nz = -tz, tx                               # square to the wall, pointing out of the building
+        if here.contains(Point(x + nx * 0.6, z + nz * 0.6)):
             nx, nz = -nx, -nz
-        if everything[d["f"]].contains(Point(on.x + nx * 0.6, on.y + nz * 0.6)):
-            continue                                   # another building right there: not an outside door
-        if any(e["floor"] == d["f"] and math.dist((e["x"], e["z"]), (on.x, on.y)) < 5 for e in b.get("entrances", [])):
-            continue                                   # the main entrance has its own marker
-        if any(math.dist((o["x"], o["z"]), (on.x, on.y)) < 2.5 for o in out):
+        front = [Point(x + tx * k + nx * 0.6, z + tz * k + nz * 0.6) for k in (-DOOR_HALF, 0, DOOR_HALF)]
+        if any(everything[d["f"]].contains(q) for q in front):
+            continue                                   # something built in front of it: not an outside door
+        if any(nb == b["id"] and nf == d["f"] and math.dist((nx_, nz_), (x, z)) < 2 for nb, nf, nx_, nz_ in NOT_DOORS):
             continue
-        out.append({"x": round(on.x, 2), "z": round(on.y, 2), "floor": d["f"], "dir": [round(nx, 3), round(nz, 3)]})
+        if any(e["floor"] == d["f"] and math.dist((e["x"], e["z"]), (x, z)) < 5 for e in b.get("entrances", [])):
+            continue                                   # the main entrance has its own marker
+        if any(math.dist((o["x"], o["z"]), (x, z)) < DOOR_SPACING for o in out + placed):
+            continue
+        out.append({"x": round(x, 2), "z": round(z, 2), "floor": d["f"], "dir": [round(nx, 3), round(nz, 3)]})
+    placed.extend(out)
     return out
 
 
@@ -429,8 +469,9 @@ def main():
         buildings.append(b)
     split_links(buildings)
     everything = {f: unary_union([block_union(b, f) for b in buildings]) for f in range(4)}
+    placed = []
     for b in buildings:
-        b["doors"] = outside_doors(b, plan.get("doors", []), everything)
+        b["doors"] = outside_doors(b, plan.get("doors", []), everything, placed)
     place_machines(buildings)
     campus = {"campus": "AAU Klagenfurt", "units": "metres; x along the campus grid (~east), z across (~south); "
               "origin = centre of building V", "north": plan["north"], "buildings": buildings}

@@ -129,6 +129,7 @@ async function buildView() {
       import("../map3d/building3d.js"),
       fetch("map3d/campus.json").then((r) => { if (!r.ok) throw new Error("no campus.json"); return r.json(); }),
     ]);
+    state.routes = campus.routes ?? {};
     state.view = createBuilding(el, campus, { labels: {
       all: t("map_all"), allBuildings: t("map_all_buildings"), allFloors: t("map_all_floors"),
       everyFloor: t("map_every_floor"), floor: t("map_floor"), floorTitle: t("map_floor_title"),
@@ -144,13 +145,16 @@ async function buildView() {
     state.view = createPlan(el, (await api.building()) || layoutBuilding(state.rooms));
   }
   // The map also draws rooms that can't be booked (offices, WCs); only bookable ones open the sheet.
-  state.view.onRoomClick((id) => { if (state.rooms.some((r) => r.id === id)) openRoom(id); });
+  state.view.onRoomClick((id) => {
+    if (id.startsWith("machine:")) return showMachineInfo(id);
+    if (state.rooms.some((r) => r.id === id)) openRoom(id);
+  });
   state.view.onRoomHover?.(showMapTip);
   for (const r of state.rooms) state.view.setStatus(r.id, r);
   state.view.setFloor?.(1);   // open on floor 1 (the board room Z.1.04 is there); "All floors" shows everything
 }
 
-// Small tooltip that follows the pointer over a bookable room on the 3D map.
+// Small tooltip that follows the pointer over a bookable room or a coffee / vending machine on the 3D map.
 const STATUS_VAR = { free: "--free", partial: "--shared", full: "--full", ghost: "--ghost", closed: "--muted", unbookable: "--unbookable" };
 function showMapTip(id, e) {
   const card = $("building").parentElement;
@@ -160,9 +164,10 @@ function showMapTip(id, e) {
     tip.className = "map-tip";
     card.append(tip);
   }
+  const m = id?.startsWith("machine:") && state.view?.machine?.(id);
   const r = id && state.rooms.find((x) => x.id === id);
-  if (!r || !e) { tip.classList.remove("on"); return; }
-  tip.innerHTML = `<b>${esc(r.label || r.id)}</b>${esc(r.label ? `${r.id} · ${r.name}` : r.name)}` +
+  if ((!r && !m) || !e) { tip.classList.remove("on"); return; }
+  tip.innerHTML = m ? `<b>${esc(t(`machine_${m.kind}`))}</b>${esc(t("machine_where", { b: m.building, floor: m.floor }))}` : `<b>${esc(r.label || r.id)}</b>${esc(r.label ? `${r.id} · ${r.name}` : r.name)}` +
     `<i style="background:var(${STATUS_VAR[r.status] ?? "--muted"})"></i>${STATUS[r.status] ?? esc(r.status)}` +
     (["closed", "unbookable"].includes(r.status) ? "" : ` · ${t("seats_of", { free: r.seats_free, cap: r.capacity })}`);
   const box = card.getBoundingClientRect();
@@ -321,10 +326,8 @@ function newSheet(id, opts = {}) {
   };
 }
 
-// Rooms that can't be booked (55+ seats) get a small card on the map, not the booking panel.
-function showRoomInfo(r) {
-  closeSheet({ route: false });
-  state.view?.focusRoom(r.id);
+// The card on the map: rooms that can't be booked (55+ seats) and the coffee / vending machines.
+function infoBox() {
   const card = document.querySelector(".map-card");
   let box = card.querySelector(".map-info");
   if (!box) {
@@ -332,18 +335,43 @@ function showRoomInfo(r) {
     box.className = "map-info";
     card.append(box);
     box.addEventListener("click", (e) => {
+      const way = e.target.closest("[data-action=way]");
+      if (way) return showWay(way.dataset.room);
       if (!e.target.closest(".map-info-x")) return;
+      state.view?.clearRoute?.();
       box.classList.remove("on");
+      if (box.dataset.kind === "machine") return;
       leaveRoute("room");
       state.view?.showAll();
     });
   }
+  return box;
+}
+
+function showMachineInfo(id) {
+  const m = state.view?.machine?.(id);
+  if (!m) return;
+  const box = infoBox();
+  box.dataset.kind = "machine";
+  box.innerHTML = `<button class="map-info-x" type="button" aria-label="Close">${ic("x")}</button>
+    <div class="map-info-id"><span class="machine-dot ${esc(m.kind)}"></span>${esc(t(`machine_${m.kind}`))}</div>
+    <div class="muted small">${esc(t("machine_where", { b: m.building, floor: m.floor }))}</div>
+    <p class="map-info-note">${esc(t(`machine_${m.kind}_note`))}</p>`;
+  box.classList.add("on");
+}
+
+// Rooms that can't be booked (55+ seats) get a small card on the map, not the booking panel.
+function showRoomInfo(r) {
+  closeSheet({ route: false });
+  state.view?.focusRoom(r.id);
+  const box = infoBox();
+  box.dataset.kind = "room";
   box.innerHTML = `<button class="map-info-x" type="button" aria-label="Close">${ic("x")}</button>
     <div class="map-info-id">${esc(r.label || r.id)}</div>
     <div class="muted small">${esc(r.label ? `${r.id} · ${r.name}` : r.name)}</div>
     <div class="map-info-facts"><span>${ic("seat")} ${esc(t("seats_n", { n: r.capacity }))}</span>
       <span>${ic("sound")} ${Math.round(r.noise_db)} dB</span></div>
-    <p class="map-info-note">${ic("lock")} ${esc(t("info_not_bookable"))}</p>`;
+    <p class="map-info-note">${ic("lock")} ${esc(t("info_not_bookable"))}</p>${wayButton(r.id)}`;
   box.classList.add("on");
 }
 
@@ -443,6 +471,7 @@ function wireMapFull() {
 async function openRoom(id, opts) {
   closeSuggestions();
   setRoute({ room: id, view: null }, { push: !opts?.replaceRoute });
+  state.view?.clearRoute?.();
   const known = state.rooms.find((r) => r.id === id);
   if (known && known.bookable === false) return showRoomInfo(known);
   if (mapIsFull()) await setMapFull(false);   // the booking panel sits under the map
@@ -517,6 +546,7 @@ function closeSheet({ route = true } = {}) {
     dlg.classList.remove("closing");
     dlg.hidden = true;
     state.sheet = null;
+    state.view?.clearRoute?.();
     applyingRoute = true;   // the map goes back to the building/floor in the address, without rewriting it
     try {
       state.view?.showAll();
@@ -612,6 +642,7 @@ function renderSheetHead() {
     </div>
     <div class="sheet-tools">
       ${favButton(r)}
+      ${wayButton(r.id)}
       <button class="btn btn-sm" type="button" data-action="share">${t("copy_link")}</button>
       <button class="icon-btn" type="button" data-action="close" aria-label="${t("close")}"><svg class="icon"><use href="#i-close"/></svg></button>
     </div>`;
@@ -622,6 +653,26 @@ function renderSheetHead() {
   const ghost = r.status === "ghost" && r.ghost_release_at
     ? `<div class="ghost-alert" style="margin-top:8px">${t("ghost_room", { t: esc(r.ghost_release_at.slice(11, 19)) })}</div>` : "";
   $("sh-now").innerHTML = `<div class="block-title"><h3>${t("right_now")}</h3></div>${r.board ? boardCard(r) : ""}<div class="now-list">${now}</div>${sensorCheck(r)}${ghost}${ratingBox(r)}`;
+}
+
+// ---------- "Show the way": walking route on the 3D map ----------
+// Routes come with the map (campus.json "routes", tools/campus3d/gen_routes.py): from the main entrance, or for far
+// rooms from the nearest outside door, along corridors and stairs to the room's door.
+
+function wayButton(id) {
+  if (!state.routes?.[id] || !state.view?.showRoute) return "";
+  return `<button class="btn btn-sm way-btn" type="button" data-action="way" data-room="${esc(id)}">${ic("pin")} ${esc(t("way_btn"))}</button>`;
+}
+
+function showWay(id) {
+  const r = state.routes?.[id];
+  if (!r) return;
+  state.view.showRoute(r, { startLabel: t(r.from === "main" ? "way_start" : "way_door") });   // the main entrance has its own tag
+  $("building").scrollIntoView({ behavior: "smooth", block: "center" });
+  const floors = [...new Set(r.points.map((p) => p[2]))];
+  const stairs = floors.length > 1 ? t("way_stairs", { n: r.points.at(-1)[2] }) : "";
+  toast(t("way_info", { from: t(r.from === "main" ? "way_from_main" : "way_from_door"), m: Math.round(r.length),
+    min: Math.max(1, Math.ceil(r.length / 72)), stairs }), { ms: 7000 });   // walking 1.2 m/s
 }
 
 // ---------- Favourite rooms (stored per account in the backend) ----------
@@ -886,6 +937,7 @@ function wireSheet() {
     if (!t || t.disabled) return;
     if (t.dataset.action === "close") return closeSheet();
     if (t.dataset.action === "share") return copyRoomLink(sh.roomId);
+    if (t.dataset.action === "way") return showWay(sh.roomId);
     if (t.dataset.action === "fav") return toggleFavorite(t);
     if (t.dataset.date) {
       sh.date = t.dataset.date;

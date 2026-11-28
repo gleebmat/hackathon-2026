@@ -150,6 +150,45 @@ export function createBuilding(el, input, opts = {}) {
   const machineMat = { coffee: new THREE.MeshStandardMaterial({ color: 0x23a55a, roughness: 0.5 }),
                        vending: new THREE.MeshStandardMaterial({ color: 0xd63a32, roughness: 0.5 }) };
   const machineFrontMat = new THREE.MeshStandardMaterial({ color: 0xf4f6fa, roughness: 0.4 });
+  const machines = new Map();   // "machine:Z:0" -> {mesh, data: {kind, x, z, floor, building, buildingName}}
+
+  // Walls only face the outside: where another piece of building (this one or a neighbour) is right behind an edge
+  // on a floor, that floor gets no wall there, so hallways between pieces stay open. Returns wall parts
+  // [t0, t1, firstFloor, lastFloor] along the edge (t = 0..1).
+  const pieces = buildings.flatMap((bd) => bd.blocks.map((bl) => ({ bl, pts: corners(bl), floors: bl.floors ?? bd.floors })));
+  const coveredAt = (x, z, self) => {
+    const out = new Set();
+    for (const p of pieces) {
+      if (p.bl === self || !inside([x, z], p.pts) || (p.bl.holes ?? []).some((h) => inside([x, z], h))) continue;
+      for (const f of p.floors) out.add(f);
+    }
+    return out;
+  };
+  function outerWalls(b, pts, floors, [x0, z0], [x1, z1], len) {
+    let nx = -(z1 - z0) / len, nz = (x1 - x0) / len;       // normal pointing out of this piece
+    const mx = (x0 + x1) / 2, mz = (z0 + z1) / 2;
+    if (inside([mx + nx * 0.3, mz + nz * 0.3], pts)) { nx = -nx; nz = -nz; }
+    const n = Math.max(1, Math.round(len));                  // a probe about every metre along the edge
+    const open = [];
+    for (let k = 0; k < n; k++) {
+      const t = (k + 0.5) / n, cov = coveredAt(x0 + (x1 - x0) * t + nx * 0.3, z0 + (z1 - z0) * t + nz * 0.3, b);
+      open.push(floors.filter((f) => !cov.has(f)).join(","));
+    }
+    const out = [];
+    for (let k = 0; k < n;) {
+      let e = k;
+      while (e < n && open[e] === open[k]) e++;
+      const fl = open[k] ? open[k].split(",").map(Number) : [];
+      for (let i = 0; i < fl.length;) {                      // consecutive floors make one wall
+        let j = i;
+        while (j + 1 < fl.length && fl[j + 1] === fl[j] + 1) j++;
+        out.push([k / n, e / n, fl[i], fl[j]]);
+        i = j + 1;
+      }
+      k = e;
+    }
+    return out;
+  }
 
   // --- buildings ---
   const floorGroups = new Map();   // "V:1" -> Group (slab + rooms of that floor)
@@ -186,11 +225,14 @@ export function createBuilding(el, input, opts = {}) {
       if (b.link) { shell.add(part); linkParts.push(part); }
       part.add(roof);
       const pts = corners(b);
-      pts.forEach(([x0, z0], i) => {                       // one glass wall per footprint edge
+      pts.forEach(([x0, z0], i) => {                       // glass walls along the footprint edges
         const [x1, z1] = pts[(i + 1) % pts.length], len = Math.hypot(x1 - x0, z1 - z0);
         if (len < 0.05) return;
-        const w = box((x0 + x1) / 2, (z0 + z1) / 2, len, 0.3, bBase, bTop - bBase, glass, part);
-        w.rotation.y = -Math.atan2(z1 - z0, x1 - x0);
+        outerWalls(b, pts, fl, [x0, z0], [x1, z1], len).forEach(([t0, t1, f0, f1]) => {
+          const a = (t0 + t1) / 2;
+          const w = box(x0 + (x1 - x0) * a, z0 + (z1 - z0) * a, len * (t1 - t0), 0.3, f0 * H, (f1 - f0 + 1) * H, glass, part);
+          w.rotation.y = -Math.atan2(z1 - z0, x1 - x0);
+        });
       });
       const c = b.courtyard;
       if (c) {
@@ -219,9 +261,12 @@ export function createBuilding(el, input, opts = {}) {
       door.rotation.y = -Math.atan2(d.dir[1], d.dir[0]);   // local +x points out of the door
       (floorGroups.get(`${bd.id}:${d.floor}`) ?? scene).add(door);
     }
-    for (const m of bd.machines ?? []) {
+    for (const [i, m] of (bd.machines ?? []).entries()) {
       const g = new THREE.Group();
-      const body = new THREE.Mesh(machineBody, machineMat[m.kind] ?? machineMat.coffee);
+      const body = new THREE.Mesh(machineBody, (machineMat[m.kind] ?? machineMat.coffee).clone());
+      const id = `machine:${bd.id}:${i}`;
+      body.userData.machineId = id;
+      machines.set(id, { mesh: body, data: { ...m, id, building: bd.id, buildingName: bd.name } });
       body.position.y = 0.95 + SLAB;
       body.castShadow = true;
       const front = new THREE.Mesh(machineFront, machineFrontMat);
@@ -324,18 +369,20 @@ export function createBuilding(el, input, opts = {}) {
     // A room's badge (LIVE / OFFLINE, 55+) is drawn on top of everything, so it is checked first and counts as its room.
     const badgeHit = ray.intersectObjects(shown.filter((x) => x.badge).map((x) => x.badge), false)[0];
     if (badgeHit) return badgeHit.object.userData.roomId;
-    const hit = ray.intersectObjects(shown.map((x) => x.mesh), false)[0];
-    return hit ? hit.object.userData.roomId : null;
+    const stuff = [...shown.map((x) => x.mesh), ...[...machines.values()].map((x) => x.mesh)
+      .filter((m) => m.visible && m.parent.visible && m.parent.parent?.visible !== false)];
+    const hit = ray.intersectObjects(stuff, false)[0];
+    return hit ? hit.object.userData.roomId ?? hit.object.userData.machineId : null;
   };
   renderer.domElement.addEventListener("pointerdown", (e) => (down = [e.clientX, e.clientY]));
   renderer.domElement.addEventListener("pointerup", (e) => {
     if (down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 5) { const id = pick(e); if (id && clickCb) clickCb(id); }
   });
-  // Hover: only bookable rooms react (blue glow + small lift, animated in the render loop) and show a pointer.
+  // Hover: bookable rooms and the coffee/vending machines react (glow, rooms lift a little) and show a pointer.
   let hovered = null;
   const setHover = (id, e) => {
     const r = id && rooms.get(id);
-    const next = r && r.data.bookable ? id : null;
+    const next = (r && r.data.bookable) || machines.has(id) ? id : null;
     renderer.domElement.style.cursor = next ? "pointer" : "";
     if (next !== hovered) { hovered = next; if (hoverCb) hoverCb(next, e); }
     else if (next && hoverCb) hoverCb(next, e);   // keep the tooltip following the pointer
@@ -357,7 +404,11 @@ export function createBuilding(el, input, opts = {}) {
   };
   new ResizeObserver(resize).observe(el);
   resize();
+  let lastFrame = 0;
   renderer.setAnimationLoop((now) => {
+    const dt = Math.min(0.1, (now - (lastFrame || now)) / 1000);
+    lastFrame = now;
+    if (route) moveRouteDot(dt);
     if (anim) {
       const k = Math.min(1, (now - anim.t0) / anim.ms), e = k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;
       camera.position.lerpVectors(anim.p0, anim.p1, e);
@@ -376,6 +427,7 @@ export function createBuilding(el, input, opts = {}) {
       else r.mesh.material.emissive.setRGB((r.loud ? pulse : 0) + 0.05 * h, 0.12 * h, 0.35 * h);
       r.mesh.position.y = r.baseY + 0.45 * h;
     }
+    for (const [id, m] of machines) m.mesh.material.emissive.setRGB(...(id === hovered ? [0.25, 0.25, 0.25] : [0, 0, 0]));
     if (halo) {
       halo.scale.setScalar(1.06);
       halo.material.opacity = 0.32;
@@ -383,6 +435,73 @@ export function createBuilding(el, input, opts = {}) {
     controls.update();
     renderer.render(scene, camera);
   });
+
+  // --- walking route ("Take me there"): a bright line along corridors, over bridges and up the stairs, drawn over
+  // everything so floors don't hide it; a white dot walks it again and again ---
+  const ROUTE_LIFT = 1.1, ROUTE_SPEED = 16;                 // m above the floor; dot speed (m/s)
+  const routeMat = new THREE.MeshBasicMaterial({ color: 0x2f5be0, depthTest: false, transparent: true, opacity: 0.92 });
+  const routeDotMat = new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: false });
+  const startMat = new THREE.MeshBasicMaterial({ color: 0x1f9d55, depthTest: false });
+  let route = null;   // {group, pts: Vector3[], at: cumulative lengths, dot, t}
+  const onTop = (m) => { m.renderOrder = 20; return m; };
+  function clearRoute() {
+    if (!route) return;
+    scene.remove(route.group);
+    route.group.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material?.map) { o.material.map.dispose(); o.material.dispose(); } });
+    route = null;
+  }
+  function showRoute(r, { startLabel = "Start" } = {}) {
+    clearRoute();
+    const group = new THREE.Group();
+    const pts = r.points.map(([x, z, , y]) => new THREE.Vector3(x, y + ROUTE_LIFT, z));
+    const up = new THREE.Vector3(0, 1, 0);
+    const at = [0];
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1], b = pts[i], len = a.distanceTo(b);
+      at.push(at[i - 1] + len);
+      if (len < 0.01) continue;
+      const seg = onTop(new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, len, 10, 1, true), routeMat));
+      seg.position.copy(a).add(b).multiplyScalar(0.5);
+      seg.quaternion.setFromUnitVectors(up, b.clone().sub(a).normalize());
+      group.add(seg);
+    }
+    for (const p of pts) {                                  // round joints at the corners
+      const j = onTop(new THREE.Mesh(new THREE.SphereGeometry(0.45, 10, 8), routeMat));
+      j.position.copy(p);
+      group.add(j);
+    }
+    const start = onTop(new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.4, 0.3, 24), startMat));
+    start.position.copy(pts[0]);
+    group.add(start);
+    const tag = badge(startLabel, "#1f9d55");
+    tag.material.depthTest = false;
+    tag.renderOrder = 21;
+    tag.scale.multiplyScalar(2.2);
+    tag.position.copy(pts[0]).add(new THREE.Vector3(0, 5, 0));
+    group.add(tag);
+    const dot = onTop(new THREE.Mesh(new THREE.SphereGeometry(0.9, 16, 12), routeDotMat));
+    dot.renderOrder = 22;
+    group.add(dot);
+    scene.add(group);
+    route = { group, pts, at, dot, t: 0 };
+    moveRouteDot(0);
+    // show the floors the route uses, from the whole campus, framed on the route
+    buildingFilter = null;
+    floorFilter = Math.max(...r.points.map((p) => p[2]));
+    applyVisibility();
+    const box = new THREE.Box3().setFromPoints(pts);
+    box.expandByVector(new THREE.Vector3(20, 4, 20));
+    goTo(view(box));
+  }
+  function moveRouteDot(dt) {
+    const total = route.at[route.at.length - 1];
+    route.t = (route.t + dt * ROUTE_SPEED) % (total + ROUTE_SPEED);   // a short pause at the end, then again
+    const d = Math.min(route.t, total);
+    let i = 1;
+    while (i < route.at.length - 1 && route.at[i] < d) i++;
+    const a = route.pts[i - 1], b = route.pts[i], seg = route.at[i] - route.at[i - 1];
+    route.dot.position.lerpVectors(a, b, seg ? (d - route.at[i - 1]) / seg : 1);
+  }
 
   // --- visibility state ---
   const DEFAULT_FLOOR = opts.floor ?? 1;   // the map opens on floor 1: the main entrance and the board room are there
@@ -570,6 +689,11 @@ export function createBuilding(el, input, opts = {}) {
       goTo(view(box, floorFilter === null ? null : floorFilter * bd.floor_height + 1));
     },
     floor: () => floorFilter,
+    /** A coffee or vending machine by id ("machine:Z:0", as passed to onRoomClick / onRoomHover). */
+    machine: (id) => machines.get(id)?.data ?? null,
+    /** Draws a walking route from campus.json "routes" (start tag text in opts.startLabel); clearRoute() removes it. */
+    showRoute(r, opts) { showRoute(r, opts); },
+    clearRoute() { clearRoute(); },
     setOfficesVisible(v) { showOffices = !!v; applyVisibility(); },
     officesVisible: () => showOffices,
     onRoomClick(cb) { clickCb = cb; },
@@ -663,6 +787,7 @@ function mountControls(el, api, labels = {}, onSelect = null) {
   for (const [name, after] of [["setBuilding", (id) => { building = id ?? null; floor = api.floor(); }],
                                ["setFloor", (_, n) => { floor = n === null || n === undefined ? null : Number(n); }],
                                ["showAll", () => { floor = api.floor(); }],
+                               ["showRoute", () => { building = null; floor = api.floor(); }],
                                ["focusRoom", (key) => { if (!key) return; floor = null; if (building && key.split(".")[0] !== building) building = null; }]]) {
     const orig = api[name];
     api[name] = (...args) => { const res = orig(...args); after(res, args[0]); render(); return res; };

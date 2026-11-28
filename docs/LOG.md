@@ -29,6 +29,8 @@ Presence, noise, ghost release and left items tested end to end with a webcam. T
   bridges Z-S, no overlaps), compass, main entrance, offices toggle.
 - 28 Nov: page addresses for every view (room, My bookings, map building/floor, day; Back/Forward work); database
   writes queued in-process (`db.WRITE_LOCK`): no more "database is locked" with many devices at once.
+- 28 Nov: "Show the way": walking routes on the 3D map from the main entrance (or the nearest door) to every
+  bookable room and lecture hall, with stairs found in the plan's drawings (`tools/campus3d/gen_routes.py`).
 
 **Next:** physical-board test.
 
@@ -99,7 +101,7 @@ and left items (yes/no) reach the website. 50 tests pass. Runbook: `README.md`.
   `display_url.txt`, the token is kept in `display_token.txt` (both gitignored), so a copied link survives restarts.
 - Gleb (28 Nov): Gleb answers: the display shows "Listening…" and a "Gleb heard" card and says the answer out loud
   (`web/display.html`, small addition to Arshia's page); mic muted while it talks; "reserve" = book.
-- Gleb (28 Nov): display window reopens on every board (re)start (a gap of 5 s in the readings), also after it was
+- Gleb (28 Nov): display window reopens on every board (re)start (a gap of 30 s in the readings), also after it was
   closed by hand; the launcher loop survives errors.
 - Gleb (28 Nov): the board is the voice trigger: `"speech": true` in its readings gates the laptop microphone;
   "Okay Gleb" must start the sentence; "set a break for N minutes".

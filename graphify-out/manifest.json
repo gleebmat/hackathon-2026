@@ -6,9 +6,9 @@
     "semantic_hash": ""
   },
   "README.md": {
-    "mtime": 1795879432.1680777,
-    "seen": 1795879458.2253199,
-    "ast_hash": "7a6a99c95027876a7003c5f9c00307d9",
+    "mtime": 1795885158.705793,
+    "seen": 1795888142.073027,
+    "ast_hash": "e71fad46576a1cfd5d0043be3d0b6962",
     "semantic_hash": ""
   },
   "AGENTS.md": {
@@ -24,15 +24,15 @@
     "semantic_hash": ""
   },
   "docs/LOG.md": {
-    "mtime": 1795879450.279939,
-    "seen": 1795879458.2253218,
-    "ast_hash": "43b2b2ece63976f38a2eb9b59038265b",
+    "mtime": 1795885158.7099817,
+    "seen": 1795888142.0730307,
+    "ast_hash": "65424e8ac021b42c88f7fb8a9276b34b",
     "semantic_hash": ""
   },
   "docs/PLAN.md": {
-    "mtime": 1795878238.7262757,
-    "seen": 1795879458.2253237,
-    "ast_hash": "bfb0ea259d0331b77047fa150b435050",
+    "mtime": 1795887914.177693,
+    "seen": 1795888142.073034,
+    "ast_hash": "20668c257067ac665ef87701a698332b",
     "semantic_hash": ""
   },
   "app/__init__.py": {
@@ -60,15 +60,15 @@
     "semantic_hash": ""
   },
   "app/db.py": {
-    "mtime": 1795879289.003158,
-    "seen": 1795879458.2252402,
-    "ast_hash": "380a26467e08c2f210247a85f45ca647",
+    "mtime": 1795885158.7068067,
+    "seen": 1795888142.072894,
+    "ast_hash": "4ac5bcaf381938049bc4e97118f71479",
     "semantic_hash": ""
   },
   "app/main.py": {
-    "mtime": 1795879289.003158,
-    "seen": 1795879458.2252467,
-    "ast_hash": "a8829ad15b343b179de2a1513f30659f",
+    "mtime": 1795885158.7089753,
+    "seen": 1795888142.0729053,
+    "ast_hash": "894a087b51182bd9a709ff5987599446",
     "semantic_hash": ""
   },
   "tests/test_api.py": {
@@ -90,9 +90,9 @@
     "semantic_hash": ""
   },
   "web/js/app.js": {
-    "mtime": 1795879115.9968748,
-    "seen": 1795879458.2252967,
-    "ast_hash": "f3a6a5d7d62f016f08a5015380622eef",
+    "mtime": 1795885158.7381809,
+    "seen": 1795888142.0729885,
+    "ast_hash": "4fe90625add749b759a1fd8b8ea6fff7",
     "semantic_hash": ""
   },
   "web/js/plan2d.js": {
@@ -102,9 +102,9 @@
     "semantic_hash": ""
   },
   "web/index.html": {
-    "mtime": 1795869392.233085,
-    "seen": 1795871248.1427548,
-    "ast_hash": "e5a8857787996f8e4043ad655c99cb40",
+    "mtime": 1795885158.736172,
+    "seen": 1795888142.0730486,
+    "ast_hash": "7e541d38a04f46398fd86d4e8769a791",
     "semantic_hash": ""
   },
   "web/login.html": {
@@ -114,27 +114,27 @@
     "semantic_hash": ""
   },
   "web/js/picker.js": {
-    "mtime": 1795878922.7110894,
-    "seen": 1795879458.225304,
-    "ast_hash": "ac7a2cffda6da944254eb26fa4376e3f",
+    "mtime": 1795885158.7412293,
+    "seen": 1795888142.0729997,
+    "ast_hash": "87d305eade69ae96bd2a03a002327bcd",
     "semantic_hash": ""
   },
   "tools/campus3d/gen_campus.py": {
-    "mtime": 1795872393.21664,
-    "seen": 1795879458.225283,
-    "ast_hash": "1189b94418160552dd12b3db251a0e68",
+    "mtime": 1795885158.7299173,
+    "seen": 1795888142.0729623,
+    "ast_hash": "8eb11bfd46649e16cb74ec1e83262363",
     "semantic_hash": ""
   },
   "web/map3d/building3d.js": {
-    "mtime": 1795879015.8276227,
-    "seen": 1795879458.225308,
-    "ast_hash": "9dd872ed20d827fcc606744c6cb1482e",
+    "mtime": 1795885158.7423275,
+    "seen": 1795888142.0730076,
+    "ast_hash": "16342c5dcc4aa9363cc15f29a72f56b5",
     "semantic_hash": ""
   },
   "web/map3d/campus.json": {
-    "mtime": 1795872393.2209315,
-    "seen": 1795879458.2253103,
-    "ast_hash": "d9d72df3100b78d6b0f7fe90107f86cd",
+    "mtime": 1795885158.747105,
+    "seen": 1795888142.0730114,
+    "ast_hash": "c4c0eb15f45812cf131add8c734f03a0",
     "semantic_hash": ""
   },
   "web/map3d/index.html": {
@@ -192,9 +192,9 @@
     "semantic_hash": ""
   },
   "web/js/i18n.js": {
-    "mtime": 1795872393.2176552,
-    "seen": 1795879458.2253013,
-    "ast_hash": "c3f77195447a44c9027b8c9865504d5b",
+    "mtime": 1795885158.7396996,
+    "seen": 1795888142.0729957,
+    "ast_hash": "f046004803d1be25f892944c3dd282ae",
     "semantic_hash": ""
   },
   "web/img/login.jpg": {
@@ -252,21 +252,21 @@
     "semantic_hash": ""
   },
   "tools/campus3d/aau_plan.json": {
-    "mtime": 1795869392.226896,
-    "seen": 1795871248.1427026,
-    "ast_hash": "ec130dfccc67740c415ab5fa30c86108",
+    "mtime": 1795885158.7268496,
+    "seen": 1795888142.0729547,
+    "ast_hash": "8b4f4c508f22f651578e00cefbed43cd",
     "semantic_hash": ""
   },
   "tools/campus3d/fetch_plan.py": {
-    "mtime": 1795869392.2278957,
-    "seen": 1795871248.142705,
-    "ast_hash": "565f3b34ae2d80de775bd411abda4646",
+    "mtime": 1795885158.7278886,
+    "seen": 1795888142.0729582,
+    "ast_hash": "5500240af66a4a08aeafffd268932ad5",
     "semantic_hash": ""
   },
   "app/display.py": {
-    "mtime": 1795878238.7217834,
-    "seen": 1795879458.2252438,
-    "ast_hash": "7df4d3cf87cdbea5e175979c757d41d0",
+    "mtime": 1795887914.1756644,
+    "seen": 1795888142.0729,
+    "ast_hash": "0a492e641fbc237d65356b7b5ee81581",
     "semantic_hash": ""
   },
   "tests/test_display.py": {
@@ -282,15 +282,21 @@
     "semantic_hash": ""
   },
   "web/display.html": {
-    "mtime": 1795878238.7341506,
-    "seen": 1795879458.2253299,
-    "ast_hash": "ab88ede434bde67611a2b33b245c74f6",
+    "mtime": 1795885158.7346537,
+    "seen": 1795888142.073045,
+    "ast_hash": "4f3f8d4639df74b1613b520d60e9043e",
     "semantic_hash": ""
   },
   "web/img/aau-logo.svg": {
     "mtime": 1795878238.7356079,
     "seen": 1795879458.2253385,
     "ast_hash": "4110ce7ddf42968284f4643c3fdb6da7",
+    "semantic_hash": ""
+  },
+  "tools/campus3d/gen_routes.py": {
+    "mtime": 1795885158.7314293,
+    "seen": 1795888142.0729651,
+    "ast_hash": "07fa577be4ba1825b75cdabf2dc0112e",
     "semantic_hash": ""
   }
 }
