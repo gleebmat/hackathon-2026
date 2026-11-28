@@ -156,3 +156,32 @@ def test_display_link_for_other_devices(tmp_path, monkeypatch):
     assert launcher.url("Z.1.04").startswith("http://localhost:8000/display.html?room=Z.1.04&token=")
     display.TUNNEL_FILE.write_text("https://demo.trycloudflare.com")
     assert launcher.url("Z.1.04").startswith("https://demo.trycloudflare.com/display.html?room=Z.1.04&token=")
+
+
+def test_window_reopens_when_the_board_restarts(monkeypatch):
+    clock_now = {"t": 1000.0}
+    monkeypatch.setattr(display.time, "monotonic", lambda: clock_now["t"])
+    for state in (display.board_seen, display.board_started):
+        state.clear()
+    launcher = display.Launcher.__new__(display.Launcher)
+    launcher.browser, launcher.windows, launcher.opened = "chrome", {}, {}
+
+    class Window:
+        closed = False
+
+        def poll(self):
+            return 0 if self.closed else None
+
+    display.heard("Z.1.04")
+    assert launcher.wanted("Z.1.04")                                       # board started: open
+    launcher.windows["Z.1.04"], launcher.opened["Z.1.04"] = Window(), clock_now["t"]
+    clock_now["t"] += 1
+    display.heard("Z.1.04")
+    assert not launcher.wanted("Z.1.04")                                   # it runs
+    launcher.windows["Z.1.04"].closed = True
+    clock_now["t"] += 1
+    display.heard("Z.1.04")
+    assert not launcher.wanted("Z.1.04")                                   # closed by hand: stays closed
+    clock_now["t"] += 8                                                    # board restarted (short gap)
+    display.heard("Z.1.04")
+    assert launcher.wanted("Z.1.04")                                       # opens again

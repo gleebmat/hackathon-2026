@@ -32,6 +32,7 @@ SOUNDS = ("off", "rain", "ocean", "forest", "cafe", "white", "pink", "brown")
 SELFIE_TTL = timedelta(minutes=10)
 CAMERA_FRESH = 3.0          # seconds: a selfie needs a camera frame at most this old
 OFFLINE_AFTER = 10.0        # seconds without a reading before the display window closes
+RESTART_GAP = 5.0           # seconds without a reading, then readings again: the board was (re)started
 WINDOW_SIZE = (800, 520)    # the E84 kit's 4.3" 800x480 screen plus the title bar (the page scales to any size)
 
 
@@ -55,6 +56,7 @@ sounds: dict[str, dict] = {}                         # room -> {"kind", "volume"
 selfies: dict[str, tuple[bytes, datetime]] = {}      # token -> (jpeg, expires)
 frames: dict[str, tuple[bytes, float]] = {}          # room -> (latest decrypted camera jpeg, time.monotonic())
 board_seen: dict[str, float] = {}                    # room -> time.monotonic() of the last reading with "display"
+board_started: dict[str, float] = {}                 # room -> time.monotonic() when the board (re)started
 noise_before: dict[str, float] = {}                  # room -> board noise measured while no soundscape played
 lock = threading.Lock()
 
@@ -129,7 +131,10 @@ def selfie(token: str, now: datetime) -> bytes | None:
 
 def heard(room_id: str) -> None:
     """A reading from a board that has the display arrived."""
-    board_seen[room_id] = time.monotonic()
+    now = time.monotonic()
+    if now - board_seen.get(room_id, -1e9) > RESTART_GAP:
+        board_started[room_id] = now
+    board_seen[room_id] = now
 
 
 def online(room_id: str) -> bool:
@@ -157,6 +162,7 @@ class Launcher:
     def __init__(self, port: int):
         self.port = port
         self.windows: dict[str, subprocess.Popen] = {}
+        self.opened: dict[str, float] = {}   # room -> time.monotonic() the window was opened
         self.browser = find_browser()
         if self.browser is None:
             log.warning("display: no Edge or Chrome found (set DISPLAY_BROWSER), the display window can't open")
@@ -176,6 +182,7 @@ class Launcher:
             # detection) without a prompt nobody is there to click
             "--use-fake-ui-for-media-stream"])
         LINK_FILE.write_text(self.url(room_id), encoding="utf-8")
+        self.opened[room_id] = time.monotonic()
         log.warning("display: board %s online, display window opened. Close it and open the same display on another "
                     "device with: %s", room_id, self.url(room_id))
 
@@ -183,16 +190,25 @@ class Launcher:
         self.windows.pop(room_id).terminate()
         log.warning("display: board %s offline, display window closed", room_id)
 
+    def wanted(self, room_id: str) -> bool:
+        """The board runs and its window doesn't: open one, unless someone closed it since the board started (to use
+        the display on another device); a board restart opens it again."""
+        if not online(room_id) or not self.browser:
+            return False
+        window = self.windows.get(room_id)
+        return window is None or (window.poll() is not None
+                                  and board_started.get(room_id, 0.0) > self.opened.get(room_id, 0.0))
+
     def run(self) -> None:
         while True:
-            for room_id in list(board_seen):
-                if online(room_id) and room_id not in self.windows and self.browser:
-                    self.open(room_id)
-                elif not online(room_id) and room_id in self.windows:
-                    self.close(room_id)
-            for room_id, proc in list(self.windows.items()):
-                if proc.poll() is not None and not online(room_id):
-                    self.windows.pop(room_id)
+            try:
+                for room_id in list(board_seen):
+                    if self.wanted(room_id):
+                        self.open(room_id)
+                    elif not online(room_id) and room_id in self.windows:
+                        self.close(room_id)
+            except Exception:   # one failed launch must not stop the windows for good
+                log.exception("display: window launch failed")
             time.sleep(1)
 
 

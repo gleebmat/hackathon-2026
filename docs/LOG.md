@@ -99,6 +99,8 @@ and left items (yes/no) reach the website. 50 tests pass. Runbook: `README.md`.
   `display_url.txt`, the token is kept in `display_token.txt` (both gitignored), so a copied link survives restarts.
 - Gleb (28 Nov): Gleb answers: the display shows "Listening…" and a "Gleb heard" card and says the answer out loud
   (`web/display.html`, small addition to Arshia's page); mic muted while it talks; "reserve" = book.
+- Gleb (28 Nov): display window reopens on every board (re)start (a gap of 5 s in the readings), also after it was
+  closed by hand; the launcher loop survives errors.
 
 ---
 
