@@ -236,9 +236,11 @@ with "Okay Gleb" count; nothing is stored.
 **In Velxio** the simulated microphone loses ~75% of the sound (holes of zeros) and the mic task slows the board
 (frames ~3 s instead of ~0.5 s), so the sketch has `SEND_SPEECH 0` and, while the board is online, the backend
 listens to the **laptop's microphone** instead (same speech rules, `VOICE_MIC=board` turns that off for a real board
-with `SEND_SPEECH 1`). **The board is the trigger:** its readings say `"speech": true` while its microphone hears
-someone talking (louder than the room's background), and a laptop recording goes to Whisper only if the board heard
-speech meanwhile (waits up to 3 s for the board's late reading). The sentence must **start** with "Okay Gleb".
+with `SEND_SPEECH 1`). **The board listens too:** its readings say `"speech": true` while its microphone hears someone
+talking (louder than the room's background), shown as "Listening…" on the display. `VOICE_BOARD_GATE=1` makes that a
+hard trigger (only recordings the board heard too are recognised); off by default, because in Velxio the board samples
+too little sound and dropped many commands (live test). Only what follows "Okay Gleb" counts; talk before it in the same
+recording is ignored (a loud room merges other people's talk into it). `VOICE_LOG=1` prints every heard sentence.
 Commands:
 
 | Say "Okay Gleb, ..." | Does |

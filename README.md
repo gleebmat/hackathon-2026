@@ -79,7 +79,7 @@ API docs: http://localhost:8000/docs. The map alone: http://localhost:8000/map3d
   http://localhost:8000/display.html?room=Z.1.04&token=dev-display.
 - **Voice commands:** start the sentence with "Okay Gleb", then "book the room at 3 pm", "play rain", "take a
   selfie" or "set a break for 10 minutes", while the board runs (Mic button on in Velxio). The board's microphone is
-  the trigger (it notices someone talking); the laptop's microphone records the sentence (Velxio's simulated one loses
+  the listening signal ("Listening…" on the display); the laptop's microphone records the sentence (Velxio's simulated one loses
   most of the sound; a real board streams its own with `SEND_SPEECH 1`); Vosk turns it into text (~0.15 s on the CPU,
   41 MB model downloaded from alphacephei.com on the first start); the display shows and says the answer. Many ways
   to say each command ("reserve / grab the room", "put on ocean sounds", "louder", "take a photo", "we're back",

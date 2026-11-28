@@ -110,6 +110,10 @@ and left items (yes/no) reach the website. 50 tests pass. Runbook: `README.md`.
   command, plus louder/quieter and "what can you do". `VOICE_ENGINE=whisper` keeps the old engine.
 - Gleb (28 Nov): one camera for both: the display's selfie preview and photo come from the board camera
   (`/api/display/{room}/camera`), which also counts people; the page no longer opens the webcam (`?webcam=1` does).
+- Gleb (28 Nov, full test with the board): fixed from the live run: Velxio in a background tab = 0.8 fps and failed
+  sends (keep it in front); a borderline item counts from 2 of 6 frames; "give gleb" (misheard 2nd wake) still
+  splits commands; no "timer" in Vosk's words; "Okay Gleb" anywhere in a recording; the board is the listening
+  signal, not a hard gate (it missed commands); no mic mute while the display talks.
 
 ---
 

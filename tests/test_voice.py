@@ -14,7 +14,7 @@ ROOM = "V.1.03"
 
 @pytest.fixture(autouse=True)
 def clean():
-    for state in (voice.last, voice.heard_at, voice.waiting, voice.muted_until, display.sounds, display.selfies, display.frames):
+    for state in (voice.last, voice.heard_at, voice.waiting, display.sounds, display.selfies, display.frames):
         state.clear()
 
 
@@ -143,11 +143,9 @@ def test_speech_is_cut_out_like_on_the_board():
 
 
 def test_spoken_answers_never_trigger_gleb(app_env):
-    # the display says every answer out loud and the laptop microphone hears it: no wake words in it, and the
-    # microphone is muted while it talks
+    # the display says every answer out loud and the laptop microphone hears it: no answer contains the wake words
     for text in ("Okay Gleb, book the room", "Okay Gleb, set a timer", "Okay Gleb, open Instagram", "Okay Gleb"):
         assert voice.parse(say(text)["message"], NOW) == []
-    assert voice.muted_until[ROOM] > voice.time.monotonic() + 2
     assert voice.parse("Okay Gleb, reserve the room at 7 pm", NOW)[0]["action"] == "book"
 
 
@@ -216,4 +214,3 @@ def test_second_wake_word_misheard_in_one_breath():
     assert [c["action"] for c in voice.parse("okay gleb take picture us give gleb set a break for 10 minutes",
                                              NOW_14)] == ["selfie", "break"]
     assert "timer" not in voice.VOCAB          # "turn off the sound" was heard as "timer to sound"
-    assert voice.speaking_time("Yes?") < 1.2   # after "Yes?" people answer right away

@@ -4,9 +4,10 @@ The board (firmware/xiao_sense/sketch.ino) cuts speech out of its microphone str
 with the camera frame key (AES-128-CTR) because the broker is public, to aau-hack26/rooms/<room>/audio. Payload: 16-byte
 counter block + ciphertext of [1 flag byte (1 = last chunk of the utterance)] + 16 kHz mono 16-bit PCM.
 
-In Velxio the laptop's microphone records instead (its sound is far better), but only speech the board noticed too:
-the board sends "speech": true in its readings while someone talks (app/main.py -> board_speech), and a recording
-from the laptop counts only if the board heard speech meanwhile. So the board is the trigger, the laptop the ear.
+In Velxio the laptop's microphone records instead (its sound is far better). The board still listens: its readings say
+"speech": true while someone talks (app/main.py -> board_speech), shown as "Listening..." on the display. With
+VOICE_BOARD_GATE=1 (a real board) only recordings the board heard too go to recognition; in Velxio the board samples
+too little sound for that (32 ms every ~1.2 s, mostly gaps) and dropped many commands.
 
 Speech to text: Vosk small-en (41 MB, CPU, ~0.15 s per command), restricted to the words the commands are made of
 (VOCAB): it can't turn a chat into a command and hears "Gleb" reliably. VOICE_ENGINE=whisper uses Whisper small.en
@@ -95,7 +96,6 @@ BOARD_SLACK = 1.0        # seconds: the board's reading may come a little before
 BOARD_WAIT = 3.0         # seconds a finished laptop recording waits for the board's (late) "speech" reading
 last: dict[str, dict] = {}       # room -> the last command and what came of it
 waiting: dict[str, datetime] = {}   # room -> when a lone "Okay Gleb" was heard (the command comes next)
-muted_until: dict[str, float] = {}  # room -> time.monotonic() until which the display is still saying an answer
 board_speech_at: dict[str, float] = {}  # room -> time.monotonic() of the board's last "speech": true
 heard_at: dict[str, float] = {}  # room -> time.monotonic() of the last audio chunk or board "speech"
 lock = threading.Lock()
@@ -340,15 +340,9 @@ def handle(conn, room_id: str, text: str, now: datetime, base_url: str) -> dict 
             last[room_id] = {"id": n, "at": now.isoformat(timespec="seconds"), "text": said,
                              "action": cmd["action"], "ok": ok, "message": message, **extra}
         log.warning("VOICE %s: %r -> %s", room_id, said, message)
-        with lock:   # the display says the answer out loud: the laptop microphone doesn't listen meanwhile
-            muted_until[room_id] = max(muted_until.get(room_id, 0.0), time.monotonic()) + speaking_time(message)
+    # The display says the answer out loud and the microphone hears it too: harmless, because no answer contains
+    # "Okay Gleb" and "yes" isn't one of Vosk's words (so Gleb's own "Yes?" never becomes the awaited command).
     return last.get(room_id) if rests else None
-
-
-def speaking_time(message: str) -> float:
-    """Seconds until the display has said the answer: ~0.8 s until it picks it up (it polls every 1.5 s) plus ~15
-    characters per second. Short on purpose: after "Yes?" people answer right away."""
-    return 0.8 + len(message) / 15
 
 
 def state(room_id: str, now: datetime) -> dict:
@@ -497,11 +491,6 @@ class Speech:
         self.parts: list[np.ndarray] | None = None
         self.quiet = 0
 
-    def reset(self) -> None:
-        """Forgets the speech so far (keeps the background level)."""
-        self.parts = None
-        self.before.clear()
-
     def feed(self, block: np.ndarray) -> np.ndarray | None:
         """One block of int16 samples; returns the whole utterance when one has just ended."""
         rms = np.sqrt(np.mean(block.astype(np.float64) ** 2)) if len(block) else 0.0
@@ -543,26 +532,23 @@ class LaptopMic:
                 with sounddevice.InputStream(samplerate=rate, channels=1, dtype="int16", blocksize=block) as mic:
                     log.warning("Voice: the laptop microphone listens for %s (stands in for the board's)", room_id)
                     self.listener.laptop_room = room_id
+                    gate = os.environ.get("VOICE_BOARD_GATE") == "1"
                     speech, started, pending = Speech(), 0.0, []
                     while display.online(room_id):
                         samples = mic.read(block)[0][:, 0]
-                        with lock:
-                            muted = time.monotonic() < muted_until.get(room_id, 0.0)
-                        if muted:   # the display is talking: that's Gleb, not a person
-                            speech.reset()
-                            continue
                         talking = speech.parts is not None
                         utterance = speech.feed(samples)
                         if not talking and speech.parts is not None:   # speech starts (with 0.5 s before it)
                             started = time.monotonic() - PRE_BLOCKS * BLOCK / RATE
                         if utterance is not None:
                             pending.append((started, time.monotonic(), utterance))
-                        # the board is the trigger: nothing it didn't hear goes to Whisper. Its reading can come a
-                        # few seconds late (Velxio runs slower than real time), so a recording waits for it a bit.
+                        # VOICE_BOARD_GATE=1 (a real board): only what the board heard too goes to recognition; its
+                        # reading may come a few seconds late, so a recording waits for it a bit. In Velxio the board
+                        # samples too little sound for that, so by default its "speech" only shows "Listening...".
                         with lock:
                             board_at = board_speech_at.get(room_id, -1e9)
                         for item in list(pending):
-                            if board_at >= item[0] - BOARD_SLACK:
+                            if not gate or board_at >= item[0] - BOARD_SLACK:
                                 pending.remove(item)
                                 self.listener.todo.put((room_id, resample(item[2], rate).tobytes()))
                             elif time.monotonic() - item[1] > BOARD_WAIT:
