@@ -40,7 +40,7 @@ def shown():
     ("Okay Gleb, take a selfie!", {"action": "selfie"}),
     ("Okay Gleb, set a timer for ten minutes.", {"action": "break", "minutes": 10}),
     ("Okay Gleb, set a break for 15 minutes", {"action": "break", "minutes": 15}),
-    ("Hello Gleb, okay Gleb, play rain", None),     # must start with "Okay Gleb"
+    ("we were talking and okay gleb play rain", {"action": "sound", "kind": "rain"}),   # talk before it is ignored
     ("Okay Gleb, set a timer for 25 minutes", {"action": "break", "minutes": 25}),
     ("Okay Gleb, set a timer for twenty five minutes", {"action": "break", "minutes": 25}),
     ("Okay Gleb, set a timer.", {"action": "break", "minutes": None}),

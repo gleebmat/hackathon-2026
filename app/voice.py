@@ -140,14 +140,14 @@ def merge_numbers(ws: list[str]) -> list[str]:
 
 
 def wake_parts(ws: list[str]) -> list[list[str]]:
-    """The words after each "Okay Gleb" up to the next one; [] unless the sentence starts with it (one filler word
-    like "um" before it is fine)."""
+    """The words after each "Okay Gleb" up to the next one; [] when it isn't said."""
     def gleb(w: str) -> bool:
         return difflib.SequenceMatcher(None, w, "gleb").ratio() >= 0.6
 
     starts = [i for i in range(len(ws) - 1) if ws[i] in WAKE and gleb(ws[i + 1])]
-    if not starts or starts[0] > 1:
+    if not starts:
         return []
+    # Words before the first "Okay Gleb" are ignored: in a loud room the recording also holds other people's talk.
     # A later "Okay Gleb" in the same breath starts the next command, also when its "okay" was misheard ("give
     # gleb"): "Gleb" only ever comes up as the wake word. Each command starts after its "Gleb".
     glebs = [starts[0] + 1] + [i for i in range(starts[0] + 2, len(ws)) if gleb(ws[i])]
@@ -477,8 +477,10 @@ class Voice:
             try:
                 t = time.monotonic()
                 text = self.transcribe(pcm)
-                log.info("heard in %s (%.1f s audio, %.1f s to text): %r", room_id, len(pcm) / 2 / RATE,
-                         time.monotonic() - t, text)
+                # VOICE_LOG=1 prints every sentence (for testing); otherwise only "Okay Gleb" commands are logged
+                (log.warning if os.environ.get("VOICE_LOG") == "1" else log.info)(
+                    "heard in %s (%.1f s audio, %.1f s to text): %r", room_id, len(pcm) / 2 / RATE,
+                    time.monotonic() - t, text)
                 if text:
                     self.act(room_id, text)
             except Exception:   # one bad utterance must never stop the listener
