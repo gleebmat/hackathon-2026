@@ -24,6 +24,7 @@ import re
 import sys
 import threading
 import time
+from collections import deque
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -37,6 +38,9 @@ from app.vision import decrypt
 log = logging.getLogger(__name__)
 
 RATE = 16000
+BLOCK = 512                                      # 32 ms, as on the board
+SPEECH_ABOVE = 12                                # dB over the room's background = someone talks
+PRE_BLOCKS, HANG_BLOCKS, MAX_BLOCKS = 16, 25, 250   # keep 0.5 s before, end after 0.8 s quiet, max 8 s
 END_AFTER = 2.0          # seconds without a chunk: the utterance is over even without the "last" flag
 MAX_SECONDS = 12         # longer utterances are cut (the board stops at 8 s)
 LISTENING_FOR = 1.5      # seconds after a chunk the display still shows "listening"
@@ -257,9 +261,12 @@ class Voice:
         self.last_chunk: dict[str, float] = {}
         self.todo: queue.Queue = queue.Queue()
         self.model = None
+        self.laptop_room: str | None = None
         threading.Thread(target=self.work, daemon=True, name="voice").start()
 
     def submit(self, room_id: str, payload: bytes) -> None:
+        if self.laptop_room == room_id:   # the laptop microphone stands in for this board's (LaptopMic)
+            return
         try:
             plain = decrypt(self.key, payload)
         except Exception:
@@ -338,8 +345,85 @@ class Voice:
                 log.exception("voice command in %s failed", room_id)
 
 
+class Speech:
+    """Cuts speech out of a stream of 32 ms blocks the way the board does: clearly louder than the room's background
+    (which it follows slowly), from 0.5 s before until 0.8 s of quiet, at most 8 s."""
+
+    def __init__(self):
+        self.floor = 40.0
+        self.before: deque = deque(maxlen=PRE_BLOCKS)
+        self.parts: list[np.ndarray] | None = None
+        self.quiet = 0
+
+    def feed(self, block: np.ndarray) -> np.ndarray | None:
+        """One block of int16 samples; returns the whole utterance when one has just ended."""
+        rms = np.sqrt(np.mean(block.astype(np.float64) ** 2)) if len(block) else 0.0
+        db = min(95.0, max(30.0, 90 + 20 * np.log10(rms / 32768 + 1e-9)))
+        if self.parts is None:
+            self.floor = self.floor * 0.98 + db * 0.02
+            self.before.append(block)
+            if db > self.floor + SPEECH_ABOVE:
+                self.parts, self.quiet = list(self.before), 0
+            return None
+        self.parts.append(block)
+        self.quiet = 0 if db > self.floor + SPEECH_ABOVE - 4 else self.quiet + 1
+        if self.quiet < HANG_BLOCKS and len(self.parts) < MAX_BLOCKS:
+            return None
+        speech, self.parts = np.concatenate(self.parts), None
+        self.before.clear()
+        return speech
+
+
+class LaptopMic:
+    """Velxio's simulated microphone loses ~75% of the sound, too much to understand speech. So while a display board
+    is online, the laptop's own microphone stands in for the board's (as the display window stands in for its
+    display); the board's audio is ignored meanwhile. VOICE_MIC=board turns this off (a real board)."""
+
+    def __init__(self, listener: Voice):
+        self.listener = listener
+        threading.Thread(target=self.run, daemon=True, name="laptop-mic").start()
+
+    def run(self) -> None:
+        import sounddevice   # imported here so tests and computers without it run without it
+        while True:
+            room_id = next((r for r in list(display.board_seen) if display.online(r)), None)
+            if room_id is None:
+                time.sleep(1)
+                continue
+            try:
+                rate = int(sounddevice.query_devices(kind="input")["default_samplerate"])
+                block = rate * BLOCK // RATE
+                with sounddevice.InputStream(samplerate=rate, channels=1, dtype="int16", blocksize=block) as mic:
+                    log.warning("Voice: the laptop microphone listens for %s (stands in for the board's)", room_id)
+                    self.listener.laptop_room = room_id
+                    speech = Speech()
+                    while display.online(room_id):
+                        samples = mic.read(block)[0][:, 0]
+                        utterance = speech.feed(samples)
+                        if speech.parts is not None:
+                            with lock:
+                                heard_at[room_id] = time.monotonic()
+                        if utterance is not None:
+                            self.listener.todo.put((room_id, resample(utterance, rate).tobytes()))
+            except Exception:
+                log.exception("Voice: the laptop microphone failed")
+                time.sleep(5)
+            finally:
+                self.listener.laptop_room = None
+
+
+def resample(samples: np.ndarray, rate: int) -> np.ndarray:
+    if rate == RATE:
+        return samples.astype("<i2")
+    n = int(len(samples) * RATE / rate)
+    return np.interp(np.linspace(0, len(samples) - 1, n), np.arange(len(samples)), samples).astype("<i2")
+
+
 def start(key: bytes | None, act: Callable[[str, str], None]) -> Voice | None:
     if os.environ.get("VOICE", "1") == "0" or key is None:
         log.warning("Voice commands off: %s", "VOICE=0" if key is not None else "no FRAME_KEY / frame_key.h")
         return None
-    return Voice(key, act, os.environ.get("VOICE_MODEL", "small.en"))
+    listener = Voice(key, act, os.environ.get("VOICE_MODEL", "small.en"))
+    if os.environ.get("VOICE_MIC", "laptop") == "laptop":
+        LaptopMic(listener)
+    return listener

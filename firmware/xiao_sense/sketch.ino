@@ -11,7 +11,9 @@
 // Voice commands ("Okay Gleb, play rain"): the microphone is read all the time in its own task; when it gets clearly
 // louder than the room's background, that speech (from 0.5 s before, until 0.8 s of quiet, at most 8 s) goes
 // encrypted like the frames to aau-hack26/rooms/<room>/audio, 16 kHz 16-bit, in 0.5 s pieces. The backend
-// (app/voice.py) turns it into text with Whisper and runs the command. Only with frame_key.h.
+// (app/voice.py) turns it into text with Whisper and runs the command. Only with frame_key.h and SEND_SPEECH 1:
+// in Velxio the simulated microphone loses ~75% of the sound and the extra task slows the board down (frames ~3 s
+// instead of ~0.5 s), so there SEND_SPEECH is 0 and the laptop's microphone stands in (app/voice.py, LaptopMic).
 // In Velxio: Camera button = your webcam, Mic button = your microphone (off = test pattern / 440 Hz tone).
 // Display + speaker: the XIAO has none, so HAS_DISPLAY adds "display":true to every reading and the backend opens a
 // small window on the laptop that acts as the room's touch display and speaker while this board runs (app/display.py).
@@ -29,6 +31,7 @@
 #include "tensorflow/lite/schema/schema_generated.h"
 #include "person_model.h"
 #define HAS_DISPLAY 1   // 0: no display window for this room
+#define SEND_SPEECH 0   // 1 on a real board: stream speech for voice commands (0: Velxio, see above)
 #if __has_include("frame_key.h")
 #include "frame_key.h"
 #define SEND_FRAMES 1
@@ -170,6 +173,13 @@ float blockDb(const int16_t* s, int n) {
   return constrain(90.0 + 20.0 * log10(sqrt(sum / used) / 32768.0 + 1e-9), 30.0, 95.0);
 }
 
+// Without the mic task: one block read right here (SEND_SPEECH 0).
+float quickDb() {
+  static int16_t block[BLOCK];
+  const int got = mic.readBytes((char*)block, sizeof block) / 2;
+  return got > 0 ? blockDb(block, got) : -1;
+}
+
 void micTask(void*) {
   static int16_t block[BLOCK];
   bool talking = false;
@@ -305,7 +315,8 @@ void setup() {
   micOk = mic.begin(I2S_MODE_PDM_RX, RATE, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_MONO);
   ring = (int16_t*)heap_caps_malloc(RING * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   audioOut = (uint8_t*)heap_caps_malloc(1 + 2 * CHUNK, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-  micOk = micOk && ring && audioOut && xTaskCreatePinnedToCore(micTask, "mic", 4096, nullptr, 2, nullptr, 0) == pdPASS;
+  if (SEND_SPEECH) micOk = micOk && ring && audioOut && xTaskCreatePinnedToCore(micTask, "mic", 4096, nullptr, 2,
+                                                                                nullptr, 0) == pdPASS;
   Serial.println(micOk ? "MIC OK" : "MIC FAILED");
   WiFi.mode(WIFI_STA);
   WiFi.begin("Velxio-GUEST");   // Velxio's built-in open network; use your own SSID on the real board
@@ -327,7 +338,7 @@ void loop() {
   }
   lastFrame = millis();
   String json = String("{\"room_id\":\"") + ROOM_ID + "\"";
-  const float db = micOk ? levelDb : -1;
+  const float db = !micOk ? -1 : SEND_SPEECH ? levelDb : quickDb();
   if (db >= 0) json += ",\"noise_db\":" + String(db, 1);
   if (HAS_DISPLAY) json += ",\"display\":true";
 

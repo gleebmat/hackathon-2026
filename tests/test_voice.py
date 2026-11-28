@@ -113,3 +113,14 @@ def test_audio_chunks_become_one_utterance(monkeypatch):
 def test_velxio_gaps_are_cut_out():
     a = np.array([5, -3] + [0] * 20 + [7, 0, 0, 9] + [0] * 8, dtype="<i2")
     assert voice.without_gaps(a).tolist() == [5, -3, 7, 0, 0, 9]   # short zero runs are real audio
+
+
+def test_speech_is_cut_out_like_on_the_board():
+    rng = np.random.default_rng(1)
+    hiss = [rng.normal(0, 40, voice.BLOCK).astype("<i2") for _ in range(60)]        # quiet room
+    talk = [(np.sin(np.arange(voice.BLOCK) / 3) * 6000).astype("<i2") for _ in range(30)]   # ~1 s of "speech"
+    speech = voice.Speech()
+    got = [u for b in hiss + talk + hiss for u in [speech.feed(b)] if u is not None]
+    assert len(got) == 1                                                             # one utterance, hiss ignored
+    assert len(got[0]) == (voice.PRE_BLOCKS - 1 + 30 + voice.HANG_BLOCKS) * voice.BLOCK   # 0.5 s before (with the loud block)
+    assert len(voice.resample(got[0], 48000)) == len(got[0]) // 3
