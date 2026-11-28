@@ -84,7 +84,7 @@ noon o'clock half past quarter hour hours minute minutes
 play put start turn switch up down off some sound sounds noise music louder quieter softer volume
 stop mute silence quiet no more
 take make photo picture pic snapshot photograph self shot
-set timer break pause give short back we're i'm finish end cancel over done return
+set break pause give short back we're i'm finish end cancel over done return
 what help do how commands thanks thank
 """.split()) | set(NUMBERS) | set(SOUND_WORDS) - {"café"})
 VOSK_DIR = db.ROOT / "models" / "vosk-model-small-en-us-0.15"
@@ -142,11 +142,18 @@ def merge_numbers(ws: list[str]) -> list[str]:
 def wake_parts(ws: list[str]) -> list[list[str]]:
     """The words after each "Okay Gleb" up to the next one; [] unless the sentence starts with it (one filler word
     like "um" before it is fine)."""
-    starts = [i for i in range(len(ws) - 1)
-              if ws[i] in WAKE and difflib.SequenceMatcher(None, ws[i + 1], "gleb").ratio() >= 0.6]
+    def gleb(w: str) -> bool:
+        return difflib.SequenceMatcher(None, w, "gleb").ratio() >= 0.6
+
+    starts = [i for i in range(len(ws) - 1) if ws[i] in WAKE and gleb(ws[i + 1])]
     if not starts or starts[0] > 1:
         return []
-    return [ws[a + 2:b] for a, b in zip(starts, starts[1:] + [len(ws)])]
+    # A later "Okay Gleb" in the same breath starts the next command, also when its "okay" was misheard ("give
+    # gleb"): "Gleb" only ever comes up as the wake word. Each command starts after its "Gleb".
+    glebs = [starts[0] + 1] + [i for i in range(starts[0] + 2, len(ws)) if gleb(ws[i])]
+    ends = [g - (1 if g - 1 > prev else 0) for prev, g in zip(glebs, glebs[1:])] + [len(ws)]
+    parts = [ws[g + 1:e] for g, e in zip(glebs, ends)]
+    return [p for p in parts[:-1] if p] + parts[-1:]   # an empty one only at the end (a lone "Okay Gleb": "Yes?")
 
 
 def next_slot(t: datetime) -> datetime:
@@ -339,8 +346,9 @@ def handle(conn, room_id: str, text: str, now: datetime, base_url: str) -> dict 
 
 
 def speaking_time(message: str) -> float:
-    """Seconds until the display has said the answer: up to one poll (1.5 s) plus ~14 characters per second."""
-    return 2.0 + len(message) / 14
+    """Seconds until the display has said the answer: ~0.8 s until it picks it up (it polls every 1.5 s) plus ~15
+    characters per second. Short on purpose: after "Yes?" people answer right away."""
+    return 0.8 + len(message) / 15
 
 
 def state(room_id: str, now: datetime) -> dict:

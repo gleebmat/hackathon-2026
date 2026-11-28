@@ -207,3 +207,13 @@ def test_vosk_hears_gleb_and_only_our_words():
     listener.load()
     assert listener.vosk is not None and "gleb" in voice.VOCAB
     assert listener.transcribe(np.zeros(voice.RATE, "<i2").tobytes()) == ""                # silence: nothing
+
+
+def test_second_wake_word_misheard_in_one_breath():
+    # live: Vosk heard the second "okay" as "give"; both commands must still run
+    assert voice.parse("okay gleb reserve room tomorrow at 10 am give gleb play some rain", NOW_14) == [
+        {"action": "book", "start": datetime(2026, 11, 28, 10, 0)}, {"action": "sound", "kind": "rain"}]
+    assert [c["action"] for c in voice.parse("okay gleb take picture us give gleb set a break for 10 minutes",
+                                             NOW_14)] == ["selfie", "break"]
+    assert "timer" not in voice.VOCAB          # "turn off the sound" was heard as "timer to sound"
+    assert voice.speaking_time("Yes?") < 1.2   # after "Yes?" people answer right away
