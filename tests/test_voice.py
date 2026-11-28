@@ -156,3 +156,54 @@ def test_board_reading_is_the_trigger(app_env):
     assert shown()["listening"] is False
     assert c.post("/api/readings", json={"room_id": ROOM, "noise_db": 64, "display": True, "speech": True}).status_code == 200
     assert shown()["listening"] is True and voice.board_speech_at[ROOM] > 0
+
+
+NOW_14 = datetime(2026, 11, 27, 14, 10)
+
+
+@pytest.mark.parametrize("text, cmd", [
+    ("okay gleb reserve this room for five o'clock", {"action": "book", "start": datetime(2026, 11, 27, 17, 0)}),
+    ("okay gleb can you book the room right now", {"action": "book", "start": datetime(2026, 11, 27, 14, 0)}),
+    ("okay gleb i want two reserve the room tomorrow ten m", {"action": "book", "start": datetime(2026, 11, 28, 10, 0)}),
+    ("okay gleb book it in thirty minutes", {"action": "book", "start": datetime(2026, 11, 27, 15, 0)}),
+    ("okay gleb get us the room at noon", {"action": "book", "start": datetime(2026, 11, 27, 12, 0)}),
+    ("okay gleb grab this room this evening at seven", {"action": "book", "start": datetime(2026, 11, 27, 19, 0)}),
+    ("okay gleb book the room at three p m", {"action": "book", "start": datetime(2026, 11, 27, 15, 0)}),
+    ("okay gleb reserve the room for one hour at four", {"action": "book", "start": datetime(2026, 11, 27, 16, 0)}),
+    ("okay gleb put on ocean sounds", {"action": "sound", "kind": "ocean"}),
+    ("okay gleb start the forest", {"action": "sound", "kind": "forest"}),
+    ("okay gleb some birds please", {"action": "sound", "kind": "forest"}),
+    ("okay gleb turn off the sound", {"action": "sound", "kind": "off"}),
+    ("okay gleb mute", {"action": "sound", "kind": "off"}),
+    ("okay gleb louder please", {"action": "volume", "step": 20}),
+    ("okay gleb turn it down", {"action": "volume", "step": -20}),
+    ("okay gleb take a picture", {"action": "selfie"}),
+    ("okay gleb snapshot", {"action": "selfie"}),
+    ("okay gleb we take pause for ten minutes", {"action": "break", "minutes": 10}),
+    ("okay gleb give us a break for half an hour", {"action": "break", "minutes": 30}),
+    ("okay gleb we're back", {"action": "break_end"}),
+    ("okay gleb the break is over", {"action": "break_end"}),
+    ("okay gleb what can you do", {"action": "help"}),
+    ("ok hey gleb play some rain", {"action": "sound", "kind": "rain"}),   # Vosk sometimes hears both
+    ("i thank we shot book the room louder", None),                       # chat, no "Okay Gleb"
+    ("okay softer break with", None),
+])
+def test_many_ways_to_say_it(text, cmd):
+    assert voice.parse(text, NOW_14) == ([cmd] if cmd else [])
+
+
+def test_volume_and_help(app_env):
+    assert say("Okay Gleb, louder")["message"] == "No sound is playing"
+    book(user(1), room=ROOM, start="2026-11-27T10:00", seats=1)
+    say("Okay Gleb, play rain")
+    assert say("Okay Gleb, louder")["message"] == "Louder: volume 70" and display.sound(ROOM)["volume"] == 70
+    assert say("Okay Gleb, quieter")["ok"] and display.sound(ROOM) == {"kind": "rain", "volume": 50}
+    assert voice.parse(say("Okay Gleb, what can you do")["message"], NOW) == []   # said out loud: no wake words
+
+
+@pytest.mark.skipif(not voice.VOSK_DIR.exists(), reason="Vosk model not downloaded")
+def test_vosk_hears_gleb_and_only_our_words():
+    listener = voice.Voice.__new__(voice.Voice)
+    listener.load()
+    assert listener.vosk is not None and "gleb" in voice.VOCAB
+    assert listener.transcribe(np.zeros(voice.RATE, "<i2").tobytes()) == ""                # silence: nothing

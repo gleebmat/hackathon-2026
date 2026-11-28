@@ -22,6 +22,9 @@ htmlcov/
 .env.*
 !.env.example
 
+# Vosk speech model (app/voice.py downloads it on the first start)
+models/vosk-*/
+
 # Room display token and link (app/display.py), tunnel address (tools/tunnel.py)
 display_token.txt
 display_url.txt

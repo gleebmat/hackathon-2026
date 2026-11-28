@@ -80,10 +80,11 @@ API docs: http://localhost:8000/docs. The map alone: http://localhost:8000/map3d
 - **Voice commands:** start the sentence with "Okay Gleb", then "book the room at 3 pm", "play rain", "take a
   selfie" or "set a break for 10 minutes", while the board runs (Mic button on in Velxio). The board's microphone is
   the trigger (it notices someone talking); the laptop's microphone records the sentence (Velxio's simulated one loses
-  most of the sound; a real board streams its own with `SEND_SPEECH 1`); Whisper turns it into text; the display shows
-  and says the answer (`app/voice.py`, commands in `docs/PLAN.md`). The model (~460 MB) downloads on the first
-  start. On an NVIDIA GPU it takes ~0.3 s per command after `pip install nvidia-cublas-cu12 "nvidia-cudnn-cu12==9.*"`;
-  without it, ~3 s on the CPU.
+  most of the sound; a real board streams its own with `SEND_SPEECH 1`); Vosk turns it into text (~0.15 s on the CPU,
+  41 MB model downloaded from alphacephei.com on the first start); the display shows and says the answer. Many ways
+  to say each command ("reserve / grab the room", "put on ocean sounds", "louder", "take a photo", "we're back",
+  "what can you do"): `app/voice.py`, list in `docs/PLAN.md`. `VOICE_ENGINE=whisper` uses Whisper instead (~460 MB;
+  GPU ~0.3 s with `pip install nvidia-cublas-cu12 "nvidia-cudnn-cu12==9.*"`, CPU ~3 s).
 - **Public website:** `python tools/tunnel.py` (backend running) prints a public `https://...trycloudflare.com`
   address for phones and the jury; the display's QR codes use it. New address on every start. Needs `cloudflared`
   (`winget install --id Cloudflare.cloudflared`). Anyone with the link can use the site and the demo accounts.

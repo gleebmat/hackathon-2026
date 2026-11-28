@@ -8,19 +8,26 @@ In Velxio the laptop's microphone records instead (its sound is far better), but
 the board sends "speech": true in its readings while someone talks (app/main.py -> board_speech), and a recording
 from the laptop counts only if the board heard speech meanwhile. So the board is the trigger, the laptop the ear.
 
-Here each utterance becomes text with Whisper small.en (faster-whisper: NVIDIA GPU ~0.3 s per command, CPU ~3 s). Only sentences
-that start with "Okay Gleb" count; everything else is dropped. Audio and text are never stored. Commands, the same as
-the display's buttons:
-  book the room at 3 pm / now      -> this room, 1 hour, 1 person (booked by the "Voice booking" account)
-  play rain / stop the sound       -> soundscape, only while the room is booked (like the display)
-  take a selfie                    -> selfie from the board camera, QR code for the display
-  set a break for 10 minutes       -> take a break (5-30 min; "timer" works too); "end the break" ends it
-The display shows the outcome: GET /api/display/<room> -> "voice".
-Settings: VOICE_MODEL (default small.en), VOICE_MIC (laptop or board), VOICE=0 turns it off.
+Speech to text: Vosk small-en (41 MB, CPU, ~0.15 s per command), restricted to the words the commands are made of
+(VOCAB): it can't turn a chat into a command and hears "Gleb" reliably. VOICE_ENGINE=whisper uses Whisper small.en
+instead (faster-whisper, free text; NVIDIA GPU ~0.3 s, CPU ~3 s). Only sentences that start with "Okay Gleb" count;
+everything else is dropped. Audio and text are never stored. Commands (many ways to say each, see command()):
+  book / reserve the room at 3 pm, for five o'clock, tomorrow at 10, in 30 minutes, now
+                                   -> this room, 1 hour, 1 person (booked by the "Voice booking" account)
+  play / put on / start rain, ocean, forest, cafe, white / pink / brown noise; louder, quieter; turn off the sound
+                                   -> soundscape, only while the room is booked (like the display)
+  take a selfie / photo / picture  -> selfie from the board camera, QR code for the display
+  set a break / pause / timer for 10 minutes; we're back / end the break
+                                   -> take a break (5-30 min) while the room is booked
+  what can you do / help           -> the list of commands
+The display shows and says the outcome: GET /api/display/<room> -> "voice".
+Settings: VOICE_ENGINE (vosk or whisper), VOICE_MODEL (whisper model, small.en), VOICE_MIC (laptop or board),
+VOICE=0 turns it off.
 """
 
 import difflib
 import glob
+import json
 import logging
 import os
 import queue
@@ -28,6 +35,8 @@ import re
 import sys
 import threading
 import time
+import urllib.request
+import zipfile
 from collections import deque
 from collections.abc import Callable
 from datetime import datetime, timedelta
@@ -35,7 +44,7 @@ from pathlib import Path
 
 import numpy as np
 
-from app import booking, display
+from app import booking, db, display
 from app.booking import ApiError
 from app.vision import decrypt
 
@@ -54,35 +63,56 @@ VOICE_EMAIL = "voice@display.local"
 HOTWORDS = "Okay Gleb"   # makes Whisper write "Gleb", not "Glib" (a full example prompt made it repeat it in silence)
 NO_SPEECH = 0.6          # Whisper's own "this was no speech" probability above which a segment is dropped
 
-WAKE = ("ok", "okay", "okey", "o.k")
+WAKE = ("ok", "okay", "okey", "o.k", "hey", "hi")
 NUMBERS = {w: i for i, w in enumerate("zero one two three four five six seven eight nine ten eleven twelve thirteen "
                                       "fourteen fifteen sixteen seventeen eighteen nineteen twenty".split())}
-NUMBERS.update({"thirty": 30, "forty": 40, "fifty": 50, "a": 1, "an": 1})
-SOUND_WORDS = {"rain": "rain", "ocean": "ocean", "sea": "ocean", "waves": "ocean", "forest": "forest",
-               "birds": "forest", "cafe": "cafe", "café": "cafe", "coffee": "cafe", "white": "white",
-               "pink": "pink", "brown": "brown"}
+NUMBERS.update({"thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "a": 1, "an": 1})
+SOUND_WORDS = {"rain": "rain", "rainy": "rain", "raining": "rain", "ocean": "ocean", "sea": "ocean", "waves": "ocean",
+               "beach": "ocean", "forest": "forest", "birds": "forest", "nature": "forest", "woods": "forest",
+               "jungle": "forest", "cafe": "cafe", "café": "cafe", "coffee": "cafe", "restaurant": "cafe",
+               "chatter": "cafe", "white": "white", "pink": "pink", "brown": "brown"}
+VOLUME_STEP = 20
+HELP = ("You can say: book the room at 3 pm, play rain, louder, turn off the sound, take a photo, "
+        "set a break for 10 minutes, or we're back")
+# Every word the commands are made of. Vosk only picks among these (anything else becomes "[unk]"): fast, and a chat
+# can't come out as a command. ("selfie" isn't in Vosk's small model: "self", "photo" and "picture" cover it.)
+VOCAB = sorted(set("""
+okay ok hey hi gleb please can could would will you i we us me let's want like need to the a an this it that room for
+at in on of and from by with my our is are be am pm p m
+book booking reserve reservation grab get now right away immediately today tomorrow tonight morning afternoon evening
+noon o'clock half past quarter hour hours minute minutes
+play put start turn switch up down off some sound sounds noise music louder quieter softer volume
+stop mute silence quiet no more
+take make photo picture pic snapshot photograph self shot
+set timer break pause give short back we're i'm finish end cancel over done return
+what help do how commands thanks thank
+""".split()) | set(NUMBERS) | set(SOUND_WORDS) - {"café"})
+VOSK_DIR = db.ROOT / "models" / "vosk-model-small-en-us-0.15"
+VOSK_URL = "https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip"   # 41 MB
 
 WAIT_FOR_COMMAND = timedelta(seconds=8)
+BOARD_SLACK = 1.0        # seconds: the board's reading may come a little before the laptop's recording starts
+BOARD_WAIT = 3.0         # seconds a finished laptop recording waits for the board's (late) "speech" reading
 last: dict[str, dict] = {}       # room -> the last command and what came of it
 waiting: dict[str, datetime] = {}   # room -> when a lone "Okay Gleb" was heard (the command comes next)
 muted_until: dict[str, float] = {}  # room -> time.monotonic() until which the display is still saying an answer
 board_speech_at: dict[str, float] = {}  # room -> time.monotonic() of the board's last "speech": true
-BOARD_SLACK = 1.0        # seconds: the board's reading may come a little before the laptop's recording starts
-BOARD_WAIT = 3.0         # seconds a finished laptop recording waits for the board's (late) "speech" reading
+heard_at: dict[str, float] = {}  # room -> time.monotonic() of the last audio chunk or board "speech"
+lock = threading.Lock()
 
 
 def board_speech(room_id: str) -> None:
     """The board's microphone hears someone talking (its reading says "speech": true)."""
     with lock:
         board_speech_at[room_id] = heard_at[room_id] = time.monotonic()
-heard_at: dict[str, float] = {}  # room -> time.monotonic() of the last audio chunk
-lock = threading.Lock()
 
 
 # --- text -> command ---
 
 def words_of(text: str) -> list[str]:
-    text = text.lower().replace("p.m.", "pm").replace("a.m.", "am").replace("o.k.", "ok")
+    text = text.lower().replace("[unk]", " ").replace("p.m.", "pm").replace("a.m.", "am").replace("o.k.", "ok")
+    text = re.sub(r"\b([ap]) m\b", r"\1m", text)                       # Vosk: "three p m"
+    text = re.sub(r"\b(\w+) m\b", r"\1 am", text)                       # Vosk drops the "a" of "ten a m"
     text = re.sub(r"(\d)\s*(am|pm)\b", r"\1 \2", text)
     text = re.sub(r"[^\w:'é ]+", " ", text)
     return merge_numbers([w.strip("'") for w in text.split()])
@@ -119,16 +149,34 @@ def wake_parts(ws: list[str]) -> list[list[str]]:
     return [ws[a + 2:b] for a, b in zip(starts, starts[1:] + [len(ws)])]
 
 
+def next_slot(t: datetime) -> datetime:
+    """The first full or half hour at or after t."""
+    start = booking.slot_start(t)
+    return start if start >= t else start + timedelta(minutes=30)
+
+
 def parse_time(ws: list[str], now: datetime) -> datetime | None:
+    """When a booking should start: "now", "in 30 minutes", "at 3 pm", "for five o'clock", "tomorrow at 10",
+    "half past four", "at noon"."""
     s = " ".join(ws)
-    if re.search(r"\b(now|right away|immediately)\b", s):
+    day = now + timedelta(days=1) if "tomorrow" in ws else now
+    m = re.search(r"\bin (half (?:1|an?) hour|\d{1,3} (?:minute|hour)s?)\b", s)
+    if m:
+        part = m.group(1)
+        n = 30 if part.startswith("half") else int(part.split()[0]) * (60 if "hour" in part else 1)
+        return next_slot(now + timedelta(minutes=n))
+    if day is now and re.search(r"\b(now|right away|immediately)\b", s):
         return booking.slot_start(now)
+    if re.search(r"\bnoon\b", s):
+        return day.replace(hour=12, minute=0, second=0, microsecond=0)
     m = re.search(r"\bhalf past (\d{1,2})\b", s)
     if m:
         hour, minute, ampm = int(m.group(1)), 30, None
     else:
-        m = (re.search(r"\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b", s)
-             or re.search(r"\b(?:at|from)\s+(\d{1,2})(?::(\d{2})|\s+(?:o'?clock|oclock)|\s+(\d{2})\b)?", s)
+        m = (re.search(r"\b(\d{1,2})(?::(\d{2})| (\d{2}))?\s*(am|pm)\b", s)
+             or re.search(r"\b(?:at|from|for) (\d{1,2})(?::(\d{2})| (\d{2})\b)?(?! (?:hour|minute))", s)
+             or re.search(r"\b(\d{1,2})(?::(\d{2}))? o'?clock\b", s)
+             or re.search(r"\b(?:tomorrow|today) (\d{1,2})(?::(\d{2})| (\d{2})\b)?(?! (?:hour|minute))", s)
              or re.search(r"\b(\d{1,2}):(\d{2})\b", s))
         if not m:
             return None
@@ -136,6 +184,10 @@ def parse_time(ws: list[str], now: datetime) -> datetime | None:
         hour = int(g[0])
         minute = int(next((x for x in g[1:] if x and x.isdigit()), 0))
         ampm = next((x for x in g[1:] if x in ("am", "pm")), None)
+        if ampm is None and re.search(r"\b(afternoon|evening|tonight)\b", s):
+            ampm = "pm"
+        elif ampm is None and "morning" in ws:
+            ampm = "am"
     if ampm == "pm" and hour < 12:
         hour += 12
     elif ampm == "am" and hour == 12:
@@ -144,12 +196,12 @@ def parse_time(ws: list[str], now: datetime) -> datetime | None:
         hour += 12
     if hour > 23 or minute > 59:
         return None
-    return now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    return day.replace(hour=hour, minute=minute, second=0, microsecond=0)
 
 
 def minutes_in(ws: list[str]) -> int | None:
     s = " ".join(ws)
-    if re.search(r"\bhalf an? hour\b", s):
+    if re.search(r"\bhalf (?:1|an?) hour\b", s):
         return 30
     m = re.search(r"\b(\d{1,3})\s*(?:minute|min)", s) or re.search(r"\bfor (\d{1,3})\b", s)
     return int(m.group(1)) if m else None
@@ -161,23 +213,38 @@ def parse(text: str, now: datetime) -> list[dict]:
 
 
 def command(rest: list[str], now: datetime) -> dict:
-    """{"action": ..., ...} for the words after one "Okay Gleb"; "wake" when nothing came after it (yet)."""
+    """{"action": ..., ...} for the words after one "Okay Gleb"; "wake" when nothing came after it (yet). Many ways to
+    say the same thing work, e.g. "book / reserve / grab the room", "play / put on / start rain", "photo / picture"."""
     if not rest:
         return {"action": "wake"}
     s = " ".join(rest)
-    if re.search(r"\b(timer|break)\b", s):
-        if re.search(r"\b(stop|cancel|end|off)\b", s):
-            return {"action": "break_end"}
+
+    def said(pattern: str) -> bool:
+        return re.search(pattern, s) is not None
+
+    kind = next((SOUND_WORDS[w] for w in rest if w in SOUND_WORDS), None)
+    if said(r"\b(help|commands)\b|\bwhat (can|do) you do\b"):
+        return {"action": "help"}
+    if (said(r"\b(we're|i'm|we are|i am|we're all|everyone is) back\b")
+            or said(r"\b(end|stop|cancel|finish|over|done)\b.*\b(break|pause|timer)\b")
+            or said(r"\b(break|pause|timer)\b.*\b(over|done|ended|finished)\b")):
+        return {"action": "break_end"}
+    if said(r"\b(timer|break|pause)\b"):
         return {"action": "break", "minutes": minutes_in(rest)}
-    if re.search(r"\b(selfie|photo|picture)\b", s):
+    if said(r"\b(selfie|self|photo|photograph|picture|pic|snapshot)\b"):
         return {"action": "selfie"}
-    if re.search(r"\b(book|reserv)", s):
+    if said(r"\b(louder|volume up|turn (it |the sound |the music )?up|more volume)\b"):
+        return {"action": "volume", "step": VOLUME_STEP}
+    if said(r"\b(quieter|softer|volume down|turn (it |the sound |the music )?down|less volume)\b"):
+        return {"action": "volume", "step": -VOLUME_STEP}
+    if said(r"\b(book|booking|reserve|reservation|grab)\b|\bget (me |us )?(the |this |a )?room\b"):
         return {"action": "book", "start": parse_time(rest, now)}
-    if re.search(r"\b(sound|music|noise|play|playing)\b", s) or any(w in SOUND_WORDS for w in rest):
-        if re.search(r"\b(stop|off|silence|quiet)\b", s):
+    if kind or said(r"\b(sound|sounds|music|noise|play|playing|put on|turn on|switch on)\b"):
+        if said(r"\b(stop|off|mute|silence|no more)\b"):
             return {"action": "sound", "kind": "off"}
-        kind = next((SOUND_WORDS[w] for w in rest if w in SOUND_WORDS), None)
         return {"action": "sound", "kind": kind}
+    if said(r"\b(mute|silence)\b|\bbe quiet\b"):
+        return {"action": "sound", "kind": "off"}
     return {"action": "unknown"}
 
 
@@ -212,6 +279,15 @@ def run(conn, room_id: str, cmd: dict, now: datetime, base_url: str) -> tuple[bo
         volume = display.sound(room_id)["volume"]
         display.set_sound(room_id, cmd["kind"], volume)
         return True, "Sound off" if cmd["kind"] == "off" else f"Playing {cmd['kind']}", {"sound": cmd["kind"]}
+    if action == "volume":
+        current = display.sound(room_id)
+        if current["kind"] == "off":
+            return False, "No sound is playing", {}
+        volume = max(0, min(100, current["volume"] + cmd["step"]))
+        display.set_sound(room_id, current["kind"], volume)
+        return True, f"{'Louder' if cmd['step'] > 0 else 'Quieter'}: volume {volume}", {"sound": current["kind"]}
+    if action == "help":
+        return True, HELP, {}
     if action == "selfie":
         taken = display.take_selfie(room_id, now)
         if taken is None:
@@ -230,7 +306,7 @@ def run(conn, room_id: str, cmd: dict, now: datetime, base_url: str) -> tuple[bo
     if action == "break_end":
         booking.end_break(conn, room_id, now)
         return True, "Break ended", {"break_until": None}
-    return False, "Sorry, I can book the room, play a sound, take a selfie or set a break", {}
+    return False, "Sorry, I didn't get that. Ask me what I can do", {}
 
 
 def handle(conn, room_id: str, text: str, now: datetime, base_url: str) -> dict | None:
@@ -332,12 +408,29 @@ class Voice:
         audio = without_gaps(np.frombuffer(pcm[: len(pcm) // 2 * 2], dtype="<i2"))
         if len(audio) < RATE // 4:
             return ""
+        if getattr(self, "vosk", None):
+            recognizer = self.vosk.KaldiRecognizer(self.vosk_model, RATE, self.grammar)
+            recognizer.AcceptWaveform(audio.astype("<i2").tobytes())
+            return json.loads(recognizer.FinalResult())["text"].replace("[unk]", "").strip()
         # The VAD filter and the no-speech check stop Whisper from "hearing" words in silence or hiss.
         segments, _ = self.model.transcribe(audio.astype(np.float32) / 32768.0, language="en", beam_size=5,
                                             hotwords=HOTWORDS, condition_on_previous_text=False, vad_filter=True)
         return " ".join(s.text.strip() for s in segments if s.no_speech_prob < NO_SPEECH).strip()
 
     def load(self) -> None:
+        """Vosk (default; downloads its 41 MB model on the first start) or Whisper (VOICE_ENGINE=whisper)."""
+        self.vosk = None
+        if os.environ.get("VOICE_ENGINE", "vosk") == "vosk":
+            import vosk   # imported here so tests and the backend run without it
+            vosk.SetLogLevel(-1)
+            self.vosk = vosk
+            self.vosk_model = vosk.Model(str(vosk_model()))
+            self.grammar = json.dumps([" ".join(VOCAB), "[unk]"])
+            self.model_name, self.device = f"Vosk {VOSK_DIR.name} ({len(VOCAB)} words)", "CPU"
+            return
+        self.load_whisper()
+
+    def load_whisper(self) -> None:
         """On the NVIDIA GPU when there is one and the CUDA libraries are installed (~0.3 s per command), else on the
         CPU (~3 s)."""
         from faster_whisper import WhisperModel   # imported here so tests and the backend run without it
@@ -359,10 +452,10 @@ class Voice:
         try:
             t = time.monotonic()
             self.load()
-            log.info("Voice commands on: Whisper %s on the %s, loaded in %.1f s", self.model_name, self.device,
-                     time.monotonic() - t)
+            log.warning("Voice commands on: %s on the %s, loaded in %.1f s", self.model_name, self.device,
+                        time.monotonic() - t)
         except Exception:
-            log.exception("Voice commands off: Whisper %s could not be loaded", self.model_name)
+            log.exception("Voice commands off: the speech model could not be loaded")
             return
         while True:
             try:
@@ -476,6 +569,18 @@ def resample(samples: np.ndarray, rate: int) -> np.ndarray:
         return samples.astype("<i2")
     n = int(len(samples) * RATE / rate)
     return np.interp(np.linspace(0, len(samples) - 1, n), np.arange(len(samples)), samples).astype("<i2")
+
+
+def vosk_model() -> Path:
+    """The Vosk model folder; downloaded (41 MB from alphacephei.com) and unpacked on the first start."""
+    if not VOSK_DIR.exists():
+        log.warning("Voice: downloading the Vosk model (41 MB) from %s", VOSK_URL)
+        archive = VOSK_DIR.parent / "vosk-download.zip"
+        urllib.request.urlretrieve(VOSK_URL, archive)
+        with zipfile.ZipFile(archive) as z:
+            z.extractall(VOSK_DIR.parent)
+        archive.unlink()
+    return VOSK_DIR
 
 
 def start(key: bytes | None, act: Callable[[str, str], None]) -> Voice | None:
