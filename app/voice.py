@@ -40,7 +40,7 @@ log = logging.getLogger(__name__)
 RATE = 16000
 BLOCK = 512                                      # 32 ms, as on the board
 SPEECH_ABOVE = 12                                # dB over the room's background = someone talks
-PRE_BLOCKS, HANG_BLOCKS, MAX_BLOCKS = 16, 25, 250   # keep 0.5 s before, end after 0.8 s quiet, max 8 s
+PRE_BLOCKS, HANG_BLOCKS, MAX_BLOCKS = 16, 25, 375   # keep 0.5 s before, end after 0.8 s quiet, max 12 s
 END_AFTER = 2.0          # seconds without a chunk: the utterance is over even without the "last" flag
 MAX_SECONDS = 12         # longer utterances are cut (the board stops at 8 s)
 LISTENING_FOR = 1.5      # seconds after a chunk the display still shows "listening"
@@ -58,7 +58,9 @@ SOUND_WORDS = {"rain": "rain", "ocean": "ocean", "sea": "ocean", "waves": "ocean
                "birds": "forest", "cafe": "cafe", "café": "cafe", "coffee": "cafe", "white": "white",
                "pink": "pink", "brown": "brown"}
 
+WAIT_FOR_COMMAND = timedelta(seconds=8)
 last: dict[str, dict] = {}       # room -> the last command and what came of it
+waiting: dict[str, datetime] = {}   # room -> when a lone "Okay Gleb" was heard (the command comes next)
 heard_at: dict[str, float] = {}  # room -> time.monotonic() of the last audio chunk
 lock = threading.Lock()
 
@@ -93,12 +95,11 @@ def merge_numbers(ws: list[str]) -> list[str]:
     return out
 
 
-def wake_rest(ws: list[str]) -> list[str] | None:
-    """The words after "Okay Gleb", or None when the sentence doesn't start with it."""
-    for i in range(min(3, len(ws) - 1)):
-        if ws[i] in WAKE and difflib.SequenceMatcher(None, ws[i + 1], "gleb").ratio() >= 0.6:
-            return ws[i + 2:]
-    return None
+def wake_parts(ws: list[str]) -> list[list[str]]:
+    """The words after each "Okay Gleb" up to the next one; [] when it isn't said."""
+    starts = [i for i in range(len(ws) - 1)
+              if ws[i] in WAKE and difflib.SequenceMatcher(None, ws[i + 1], "gleb").ratio() >= 0.6]
+    return [ws[a + 2:b] for a, b in zip(starts, starts[1:] + [len(ws)])]
 
 
 def parse_time(ws: list[str], now: datetime) -> datetime | None:
@@ -137,11 +138,15 @@ def minutes_in(ws: list[str]) -> int | None:
     return int(m.group(1)) if m else None
 
 
-def parse(text: str, now: datetime) -> dict | None:
-    """None: not meant for us (no "Okay Gleb"). Otherwise {"action": ..., ...}."""
-    rest = wake_rest(words_of(text))
-    if rest is None:
-        return None
+def parse(text: str, now: datetime) -> list[dict]:
+    """One command per "Okay Gleb" in the sentence (people say several in one breath); none without it."""
+    return [command(rest, now) for rest in wake_parts(words_of(text))]
+
+
+def command(rest: list[str], now: datetime) -> dict:
+    """{"action": ..., ...} for the words after one "Okay Gleb"; "wake" when nothing came after it (yet)."""
+    if not rest:
+        return {"action": "wake"}
     s = " ".join(rest)
     if re.search(r"\b(timer|break)\b", s):
         if re.search(r"\b(stop|cancel|end|off)\b", s):
@@ -212,20 +217,30 @@ def run(conn, room_id: str, cmd: dict, now: datetime, base_url: str) -> tuple[bo
 
 
 def handle(conn, room_id: str, text: str, now: datetime, base_url: str) -> dict | None:
-    """One transcribed sentence: runs it if it starts with "Okay Gleb" and remembers the outcome for the display."""
-    cmd = parse(text, now)
-    if cmd is None:
-        return None
-    try:
-        ok, message, extra = run(conn, room_id, cmd, now, base_url)
-    except ApiError as exc:
-        ok, message, extra = False, exc.message, {}
-    with lock:
-        n = last.get(room_id, {}).get("id", 0) + 1
-        last[room_id] = {"id": n, "at": now.isoformat(timespec="seconds"), "text": text.strip(),
-                         "action": cmd["action"], "ok": ok, "message": message, **extra}
-    log.warning("VOICE %s: %r -> %s", room_id, text.strip(), message)
-    return last[room_id]
+    """One transcribed sentence: runs each "Okay Gleb, ..." in it and remembers the outcome for the display. A lone
+    "Okay Gleb" (then a pause) makes the next sentence within WAIT_FOR_COMMAND the command."""
+    words = words_of(text)
+    rests = wake_parts(words)
+    if not rests and room_id in waiting and now - waiting[room_id] <= WAIT_FOR_COMMAND:
+        rests = [words]
+    waiting.pop(room_id, None)
+    for rest in rests:
+        cmd = command(rest, now)
+        if cmd["action"] == "wake":
+            waiting[room_id] = now
+            ok, message, extra = True, "Yes? Say the command", {}
+        else:
+            try:
+                ok, message, extra = run(conn, room_id, cmd, now, base_url)
+            except ApiError as exc:
+                ok, message, extra = False, exc.message, {}
+        said = "Okay Gleb, " + " ".join(rest) if rest else "Okay Gleb"
+        with lock:
+            n = last.get(room_id, {}).get("id", 0) + 1
+            last[room_id] = {"id": n, "at": now.isoformat(timespec="seconds"), "text": said,
+                             "action": cmd["action"], "ok": ok, "message": message, **extra}
+        log.warning("VOICE %s: %r -> %s", room_id, said, message)
+    return last.get(room_id) if rests else None
 
 
 def state(room_id: str, now: datetime) -> dict:

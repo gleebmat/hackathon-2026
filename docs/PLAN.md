@@ -243,7 +243,8 @@ with `SEND_SPEECH 1`). Commands:
 `GET /api/display/{room}` → `voice: {listening, last}`. `listening`: speech is arriving right now (show a mic).
 `last` (for 60 s after the command, null otherwise): `{id, at, text, action, ok, message}` + per action
 `booking_id` / `sound` / `selfie_url, qr_svg, expires_at` / `break_until`. `action` is `book`, `sound`, `selfie`,
-`timer`, `timer_stop` or `unknown`; `ok: false` means `message` says what's wrong ("Say a time: ...").
+`timer`, `timer_stop`, `unknown` or `wake` (a lone "Okay Gleb": "Yes? Say the command", the next sentence within 8 s
+is the command; several "Okay Gleb, ..." in one breath each run); `ok: false` means `message` says what's wrong ("Say a time: ...").
 For the page: when `last.id` changes, show "Heard: {text}" and `message` for a few seconds; on a selfie show
 `qr_svg`; sound and break already come through `sound` / `break_until`.
 

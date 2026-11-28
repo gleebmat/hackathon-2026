@@ -14,7 +14,7 @@ ROOM = "V.1.03"
 
 @pytest.fixture(autouse=True)
 def clean():
-    for state in (voice.last, voice.heard_at, display.sounds, display.selfies, display.frames):
+    for state in (voice.last, voice.heard_at, voice.waiting, display.sounds, display.selfies, display.frames):
         state.clear()
 
 
@@ -48,7 +48,21 @@ def shown():
     ("Okay, let's go", None),
 ])
 def test_parse(text, cmd):
-    assert voice.parse(text, NOW) == cmd
+    assert voice.parse(text, NOW) == ([cmd] if cmd else [])
+
+
+def test_several_commands_in_one_breath():
+    said = "Okay Gleb, book the room at 19.30. Okay Gleb, take a break for 20 minutes. Hello Gleb, okay Gleb"
+    assert voice.parse(said, NOW) == [{"action": "book", "start": datetime(2026, 11, 27, 19, 30)},
+                                      {"action": "timer", "minutes": 20}, {"action": "wake"}]
+
+
+def test_command_after_a_pause(app_env, time_now):
+    assert say("Okay Gleb.")["message"] == "Yes? Say the command"
+    time_now["t"] = NOW.replace(second=5)
+    r = say("Book the room at 3 pm")                                        # the pause ended the first recording
+    assert r["ok"] and r["text"] == "Okay Gleb, book the room at 3 pm"
+    assert say("Book the room at 4 pm")["id"] == r["id"]                    # only right after "Okay Gleb"
 
 
 def test_book_by_voice(app_env):
