@@ -227,7 +227,11 @@ The board's microphone is read all the time; speech (clearly louder than the roo
 0.8 s of quiet, max 8 s) goes encrypted with the frame key to `aau-hack26/rooms/<room>/audio` (16-byte counter
 block + AES-128-CTR of [flag byte, 1 = last piece] + 16 kHz 16-bit mono PCM, 0.5 s per message; no frames while
 speech is sent). The backend turns it into text with **Whisper small.en** (faster-whisper; NVIDIA GPU ~0.3 s per
-command, CPU ~3 s) and only acts on sentences that start with "Okay Gleb"; nothing is stored. Commands:
+command, CPU ~3 s) and only acts on sentences that start with "Okay Gleb"; nothing is stored.
+**In Velxio** the simulated microphone loses ~75% of the sound (holes of zeros) and the mic task slows the board
+(frames ~3 s instead of ~0.5 s), so the sketch has `SEND_SPEECH 0` and, while the board is online, the backend
+listens to the **laptop's microphone** instead (same speech rules, `VOICE_MIC=board` turns that off for a real board
+with `SEND_SPEECH 1`). Commands:
 
 | Say "Okay Gleb, ..." | Does |
 |---|---|

@@ -92,6 +92,9 @@ and left items (yes/no) reach the website. 50 tests pass. Runbook: `README.md`.
   sketch streams speech encrypted over MQTT, `app/voice.py` with Whisper small.en (GPU 0.2-0.3 s, CPU ~3 s), break
   logic moved to `booking.start_break/end_break`. Tested: 102 tests; Windows TTS audio sent over the real broker for
   every command. -> Arshia: `voice` in `/api/display/{room}` (PLAN, "Voice commands") for "Heard: ..." on the display.
+  Live in Velxio: its mic delivers only ~25% of the sound (Whisper even "heard" the prompt in the silence: fixed with
+  VAD + hotword only), so the laptop microphone stands in while the board runs (`SEND_SPEECH 0` in the sketch keeps
+  frames at ~0.4 s). Voice selfie through the speakers -> laptop mic -> board camera worked.
 
 ---
 

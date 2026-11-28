@@ -65,8 +65,9 @@ API docs: http://localhost:8000/docs. The map alone: http://localhost:8000/map3d
   set `DISPLAY_BROWSER`. Without the board: `$env:DISPLAY_TOKEN='dev-display'`, start the backend, open
   http://localhost:8000/display.html?room=Z.1.04&token=dev-display.
 - **Voice commands:** say "Okay Gleb, book the room at 3 pm" (or "play rain", "take a selfie", "set a timer for
-  10 minutes") into Velxio's microphone (Mic button on): the board streams the speech, the backend's Whisper turns it
-  into text and does it (`app/voice.py`, commands in `docs/PLAN.md`). The model (~460 MB) downloads on the first
+  10 minutes") while the board runs: the laptop's microphone stands in for the board's (Velxio's simulated one loses
+  most of the sound; a real board streams its own with `SEND_SPEECH 1`), the backend's Whisper turns it into text and
+  does it (`app/voice.py`, commands in `docs/PLAN.md`). The model (~460 MB) downloads on the first
   start. On an NVIDIA GPU it takes ~0.3 s per command after `pip install nvidia-cublas-cu12 "nvidia-cudnn-cu12==9.*"`;
   without it, ~3 s on the CPU.
 - **Public website:** `python tools/tunnel.py` (backend running) prints a public `https://...trycloudflare.com`
