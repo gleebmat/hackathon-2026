@@ -4,15 +4,19 @@ The board (firmware/xiao_sense/sketch.ino) cuts speech out of its microphone str
 with the camera frame key (AES-128-CTR) because the broker is public, to aau-hack26/rooms/<room>/audio. Payload: 16-byte
 counter block + ciphertext of [1 flag byte (1 = last chunk of the utterance)] + 16 kHz mono 16-bit PCM.
 
-Here each utterance becomes text with Whisper small.en (faster-whisper, CPU, int8: ~1 s per command). Only sentences
+In Velxio the laptop's microphone records instead (its sound is far better), but only speech the board noticed too:
+the board sends "speech": true in its readings while someone talks (app/main.py -> board_speech), and a recording
+from the laptop counts only if the board heard speech meanwhile. So the board is the trigger, the laptop the ear.
+
+Here each utterance becomes text with Whisper small.en (faster-whisper: NVIDIA GPU ~0.3 s per command, CPU ~3 s). Only sentences
 that start with "Okay Gleb" count; everything else is dropped. Audio and text are never stored. Commands, the same as
 the display's buttons:
   book the room at 3 pm / now      -> this room, 1 hour, 1 person (booked by the "Voice booking" account)
   play rain / stop the sound       -> soundscape, only while the room is booked (like the display)
   take a selfie                    -> selfie from the board camera, QR code for the display
-  set a timer for 10 minutes       -> take a break (5-30 min); "stop the timer" ends it
+  set a break for 10 minutes       -> take a break (5-30 min; "timer" works too); "end the break" ends it
 The display shows the outcome: GET /api/display/<room> -> "voice".
-Settings: VOICE_MODEL (default small.en), VOICE=0 turns it off.
+Settings: VOICE_MODEL (default small.en), VOICE_MIC (laptop or board), VOICE=0 turns it off.
 """
 
 import difflib
@@ -62,6 +66,14 @@ WAIT_FOR_COMMAND = timedelta(seconds=8)
 last: dict[str, dict] = {}       # room -> the last command and what came of it
 waiting: dict[str, datetime] = {}   # room -> when a lone "Okay Gleb" was heard (the command comes next)
 muted_until: dict[str, float] = {}  # room -> time.monotonic() until which the display is still saying an answer
+board_speech_at: dict[str, float] = {}  # room -> time.monotonic() of the board's last "speech": true
+BOARD_SLACK = 1.0        # seconds: the board's reading may come a little before the laptop's recording starts
+
+
+def board_speech(room_id: str) -> None:
+    """The board's microphone hears someone talking (its reading says "speech": true)."""
+    with lock:
+        board_speech_at[room_id] = heard_at[room_id] = time.monotonic()
 heard_at: dict[str, float] = {}  # room -> time.monotonic() of the last audio chunk
 lock = threading.Lock()
 
@@ -97,9 +109,12 @@ def merge_numbers(ws: list[str]) -> list[str]:
 
 
 def wake_parts(ws: list[str]) -> list[list[str]]:
-    """The words after each "Okay Gleb" up to the next one; [] when it isn't said."""
+    """The words after each "Okay Gleb" up to the next one; [] unless the sentence starts with it (one filler word
+    like "um" before it is fine)."""
     starts = [i for i in range(len(ws) - 1)
               if ws[i] in WAKE and difflib.SequenceMatcher(None, ws[i + 1], "gleb").ratio() >= 0.6]
+    if not starts or starts[0] > 1:
+        return []
     return [ws[a + 2:b] for a, b in zip(starts, starts[1:] + [len(ws)])]
 
 
@@ -151,8 +166,8 @@ def command(rest: list[str], now: datetime) -> dict:
     s = " ".join(rest)
     if re.search(r"\b(timer|break)\b", s):
         if re.search(r"\b(stop|cancel|end|off)\b", s):
-            return {"action": "timer_stop"}
-        return {"action": "timer", "minutes": minutes_in(rest)}
+            return {"action": "break_end"}
+        return {"action": "break", "minutes": minutes_in(rest)}
     if re.search(r"\b(selfie|photo|picture)\b", s):
         return {"action": "selfie"}
     if re.search(r"\b(book|reserv)", s):
@@ -203,18 +218,18 @@ def run(conn, room_id: str, cmd: dict, now: datetime, base_url: str) -> tuple[bo
         url = f"{base_url}/api/selfies/{taken[0]}"
         return True, "Selfie taken: scan the code", {"selfie_url": url, "qr_svg": display.qr_svg(url),
                                                      "expires_at": taken[1].isoformat(timespec="seconds")}
-    if action == "timer":
+    if action == "break":
         minutes = cmd["minutes"]
         if minutes is None:
-            return False, "For how long? Say for example: set a timer for 10 minutes", {}
+            return False, "For how long? Say for example: set a break for 10 minutes", {}
         if not 5 <= minutes <= 30:
-            return False, "A timer is 5 to 30 minutes", {}
+            return False, "A break is 5 to 30 minutes", {}
         until = booking.start_break(conn, room_id, minutes, now)
-        return True, f"Timer: break for {minutes} minutes", {"break_until": until}
-    if action == "timer_stop":
+        return True, f"Break for {minutes} minutes", {"break_until": until}
+    if action == "break_end":
         booking.end_break(conn, room_id, now)
-        return True, "Timer stopped", {"break_until": None}
-    return False, "Sorry, I can book the room, play a sound, take a selfie or set a timer", {}
+        return True, "Break ended", {"break_until": None}
+    return False, "Sorry, I can book the room, play a sound, take a selfie or set a break", {}
 
 
 def handle(conn, room_id: str, text: str, now: datetime, base_url: str) -> dict | None:
@@ -252,7 +267,7 @@ def speaking_time(message: str) -> float:
 
 
 def state(room_id: str, now: datetime) -> dict:
-    """For the display: whether the board is sending speech right now, and the last command (for 60 s)."""
+    """For the display: whether the board hears speech right now, and the last command (for 60 s)."""
     with lock:
         cmd = last.get(room_id)
         listening = time.monotonic() - heard_at.get(room_id, -1e9) < LISTENING_FOR
@@ -424,7 +439,7 @@ class LaptopMic:
                 with sounddevice.InputStream(samplerate=rate, channels=1, dtype="int16", blocksize=block) as mic:
                     log.warning("Voice: the laptop microphone listens for %s (stands in for the board's)", room_id)
                     self.listener.laptop_room = room_id
-                    speech = Speech()
+                    speech, started = Speech(), 0.0
                     while display.online(room_id):
                         samples = mic.read(block)[0][:, 0]
                         with lock:
@@ -432,12 +447,15 @@ class LaptopMic:
                         if muted:   # the display is talking: that's Gleb, not a person
                             speech.reset()
                             continue
+                        talking = speech.parts is not None
                         utterance = speech.feed(samples)
-                        if speech.parts is not None:
-                            with lock:
-                                heard_at[room_id] = time.monotonic()
+                        if not talking and speech.parts is not None:   # speech starts (with 0.5 s before it)
+                            started = time.monotonic() - PRE_BLOCKS * BLOCK / RATE
                         if utterance is not None:
-                            self.listener.todo.put((room_id, resample(utterance, rate).tobytes()))
+                            with lock:
+                                board_heard = board_speech_at.get(room_id, -1e9) >= started - BOARD_SLACK
+                            if board_heard:   # the board is the trigger: nothing it didn't hear goes to Whisper
+                                self.listener.todo.put((room_id, resample(utterance, rate).tobytes()))
             except Exception:
                 log.exception("Voice: the laptop microphone failed")
                 time.sleep(5)

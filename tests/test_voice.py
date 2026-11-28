@@ -38,11 +38,13 @@ def shown():
     ("Okay Gleb, stop the sound.", {"action": "sound", "kind": "off"}),
     ("Okay Gleb, play a sound", {"action": "sound", "kind": None}),
     ("Okay Gleb, take a selfie!", {"action": "selfie"}),
-    ("Okay Gleb, set a timer for ten minutes.", {"action": "timer", "minutes": 10}),
-    ("Okay Gleb, set a timer for 25 minutes", {"action": "timer", "minutes": 25}),
-    ("Okay Gleb, set a timer for twenty five minutes", {"action": "timer", "minutes": 25}),
-    ("Okay Gleb, set a timer.", {"action": "timer", "minutes": None}),
-    ("Okay Gleb, stop the timer", {"action": "timer_stop"}),
+    ("Okay Gleb, set a timer for ten minutes.", {"action": "break", "minutes": 10}),
+    ("Okay Gleb, set a break for 15 minutes", {"action": "break", "minutes": 15}),
+    ("Hello Gleb, okay Gleb, play rain", None),     # must start with "Okay Gleb"
+    ("Okay Gleb, set a timer for 25 minutes", {"action": "break", "minutes": 25}),
+    ("Okay Gleb, set a timer for twenty five minutes", {"action": "break", "minutes": 25}),
+    ("Okay Gleb, set a timer.", {"action": "break", "minutes": None}),
+    ("Okay Gleb, stop the timer", {"action": "break_end"}),
     ("Okay Gleb, what's the weather?", {"action": "unknown"}),
     ("Let's book the room at 3 pm", None),          # no "Okay Gleb": not for us
     ("Okay, let's go", None),
@@ -54,7 +56,7 @@ def test_parse(text, cmd):
 def test_several_commands_in_one_breath():
     said = "Okay Gleb, book the room at 19.30. Okay Gleb, take a break for 20 minutes. Hello Gleb, okay Gleb"
     assert voice.parse(said, NOW) == [{"action": "book", "start": datetime(2026, 11, 27, 19, 30)},
-                                      {"action": "timer", "minutes": 20}, {"action": "wake"}]
+                                      {"action": "break", "minutes": 20}, {"action": "wake"}]
 
 
 def test_command_after_a_pause(app_env, time_now):
@@ -91,7 +93,7 @@ def test_selfie_and_timer_by_voice(app_env):
     assert r["ok"] and r["selfie_url"].startswith("http://localhost:8000/api/selfies/") and r["qr_svg"]
     assert say("Okay Gleb, set a timer for 10 minutes")["message"] == "Nobody has booked this room right now"
     book(user(1), room=ROOM, start="2026-11-27T10:00", seats=1)
-    assert say("Okay Gleb, set a timer for 3 minutes")["message"] == "A timer is 5 to 30 minutes"
+    assert say("Okay Gleb, set a timer for 3 minutes")["message"] == "A break is 5 to 30 minutes"
     r = say("Okay Gleb, set a timer for 10 minutes")
     assert r["ok"] and r["break_until"] == "2026-11-27T10:15:00" and room(TestClient(main.app), ROOM)["break_until"]
     assert say("Okay Gleb, stop the timer")["ok"] and room(TestClient(main.app), ROOM)["break_until"] is None
@@ -147,3 +149,10 @@ def test_spoken_answers_never_trigger_gleb(app_env):
         assert voice.parse(say(text)["message"], NOW) == []
     assert voice.muted_until[ROOM] > voice.time.monotonic() + 2
     assert voice.parse("Okay Gleb, reserve the room at 7 pm", NOW)[0]["action"] == "book"
+
+
+def test_board_reading_is_the_trigger(app_env):
+    c = TestClient(main.app)
+    assert shown()["listening"] is False
+    assert c.post("/api/readings", json={"room_id": ROOM, "noise_db": 64, "display": True, "speech": True}).status_code == 200
+    assert shown()["listening"] is True and voice.board_speech_at[ROOM] > 0

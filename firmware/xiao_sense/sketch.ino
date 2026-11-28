@@ -173,6 +173,16 @@ float blockDb(const int16_t* s, int n) {
   return constrain(90.0 + 20.0 * log10(sqrt(sum / used) / 32768.0 + 1e-9), 30.0, 95.0);
 }
 
+// Voice trigger: someone talks (clearly louder than the room's background, which this follows slowly). The reading
+// then says "speech":true and the backend listens for "Okay Gleb" (in Velxio with the laptop's microphone).
+bool speechNow(float db) {
+  static float background = 40;
+  if (db < 0) return false;
+  const bool loud = db > background + SPEECH_ABOVE;
+  if (!loud) background = background * 0.9 + db * 0.1;
+  return loud;
+}
+
 // Without the mic task: one block read right here (SEND_SPEECH 0).
 float quickDb() {
   static int16_t block[BLOCK];
@@ -341,6 +351,7 @@ void loop() {
   const float db = !micOk ? -1 : SEND_SPEECH ? levelDb : quickDb();
   if (db >= 0) json += ",\"noise_db\":" + String(db, 1);
   if (HAS_DISPLAY) json += ",\"display\":true";
+  if (SEND_SPEECH ? (bool)utterance : speechNow(db)) json += ",\"speech\":true";
 
   camera_fb_t* fb = camOk && !utterance ? esp_camera_fb_get() : nullptr;   // no frames while speech is sent
   if (fb) {

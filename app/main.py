@@ -445,6 +445,7 @@ class Reading(BaseModel):
     presence: bool | None = None
     left_items: int | None = Field(None, ge=0, le=100)   # items left behind, counted on the board
     display: bool | None = None   # the board "has" the room display and speaker (app/display.py)
+    speech: bool | None = None    # the board's microphone hears someone talking (voice trigger, app/voice.py)
 
 
 VISION_FRESH = timedelta(seconds=5)
@@ -454,6 +455,8 @@ vision_at: dict[str, datetime] = {}   # when the camera detector (app/vision.py)
 def save_reading(conn: sqlite3.Connection, body: Reading) -> None:
     if body.display:
         display.heard(body.room_id)
+        if body.speech:
+            voice.board_speech(body.room_id)
         if body.noise_db is not None:   # without the room display's own soundscape
             body = body.model_copy(update={"noise_db": display.room_noise(body.room_id, body.noise_db)})
     people = body.people if body.people is not None else (None if body.presence is None else int(body.presence))
