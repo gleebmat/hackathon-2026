@@ -101,6 +101,8 @@ and left items (yes/no) reach the website. 50 tests pass. Runbook: `README.md`.
   (`web/display.html`, small addition to Arshia's page); mic muted while it talks; "reserve" = book.
 - Gleb (28 Nov): display window reopens on every board (re)start (a gap of 5 s in the readings), also after it was
   closed by hand; the launcher loop survives errors.
+- Gleb (28 Nov): the board is the voice trigger: `"speech": true` in its readings gates the laptop microphone;
+  "Okay Gleb" must start the sentence; "set a break for N minutes".
 
 ---
 

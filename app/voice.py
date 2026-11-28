@@ -68,6 +68,7 @@ waiting: dict[str, datetime] = {}   # room -> when a lone "Okay Gleb" was heard 
 muted_until: dict[str, float] = {}  # room -> time.monotonic() until which the display is still saying an answer
 board_speech_at: dict[str, float] = {}  # room -> time.monotonic() of the board's last "speech": true
 BOARD_SLACK = 1.0        # seconds: the board's reading may come a little before the laptop's recording starts
+BOARD_WAIT = 3.0         # seconds a finished laptop recording waits for the board's (late) "speech" reading
 
 
 def board_speech(room_id: str) -> None:
@@ -439,7 +440,7 @@ class LaptopMic:
                 with sounddevice.InputStream(samplerate=rate, channels=1, dtype="int16", blocksize=block) as mic:
                     log.warning("Voice: the laptop microphone listens for %s (stands in for the board's)", room_id)
                     self.listener.laptop_room = room_id
-                    speech, started = Speech(), 0.0
+                    speech, started, pending = Speech(), 0.0, []
                     while display.online(room_id):
                         samples = mic.read(block)[0][:, 0]
                         with lock:
@@ -452,10 +453,17 @@ class LaptopMic:
                         if not talking and speech.parts is not None:   # speech starts (with 0.5 s before it)
                             started = time.monotonic() - PRE_BLOCKS * BLOCK / RATE
                         if utterance is not None:
-                            with lock:
-                                board_heard = board_speech_at.get(room_id, -1e9) >= started - BOARD_SLACK
-                            if board_heard:   # the board is the trigger: nothing it didn't hear goes to Whisper
-                                self.listener.todo.put((room_id, resample(utterance, rate).tobytes()))
+                            pending.append((started, time.monotonic(), utterance))
+                        # the board is the trigger: nothing it didn't hear goes to Whisper. Its reading can come a
+                        # few seconds late (Velxio runs slower than real time), so a recording waits for it a bit.
+                        with lock:
+                            board_at = board_speech_at.get(room_id, -1e9)
+                        for item in list(pending):
+                            if board_at >= item[0] - BOARD_SLACK:
+                                pending.remove(item)
+                                self.listener.todo.put((room_id, resample(item[2], rate).tobytes()))
+                            elif time.monotonic() - item[1] > BOARD_WAIT:
+                                pending.remove(item)
             except Exception:
                 log.exception("Voice: the laptop microphone failed")
                 time.sleep(5)

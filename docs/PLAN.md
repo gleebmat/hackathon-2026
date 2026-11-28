@@ -231,19 +231,22 @@ command, CPU ~3 s) and only acts on sentences that start with "Okay Gleb"; nothi
 **In Velxio** the simulated microphone loses ~75% of the sound (holes of zeros) and the mic task slows the board
 (frames ~3 s instead of ~0.5 s), so the sketch has `SEND_SPEECH 0` and, while the board is online, the backend
 listens to the **laptop's microphone** instead (same speech rules, `VOICE_MIC=board` turns that off for a real board
-with `SEND_SPEECH 1`). Commands:
+with `SEND_SPEECH 1`). **The board is the trigger:** its readings say `"speech": true` while its microphone hears
+someone talking (louder than the room's background), and a laptop recording goes to Whisper only if the board heard
+speech meanwhile (waits up to 3 s for the board's late reading). The sentence must **start** with "Okay Gleb".
+Commands:
 
 | Say "Okay Gleb, ..." | Does |
 |---|---|
 | book the room at 3 pm / at 14:30 / now | books this room for 1 hour, 1 person, from that time (half hours; "now" = this half hour), account "Voice booking"; no time → asks for one |
 | play rain / ocean / forest / cafe / white / pink / brown (noise) | soundscape, only while the room is booked (as on the display); "stop the sound" |
 | take a selfie | selfie from the board camera, with QR code |
-| set a timer for 10 minutes | take a break (5-30 min); no minutes → asks; "stop the timer" ends it |
+| set a break for 10 minutes ("timer" works too) | take a break (5-30 min) while the room is booked; no minutes → asks; "end the break" ends it |
 
 `GET /api/display/{room}` → `voice: {listening, last}`. `listening`: speech is arriving right now (show a mic).
 `last` (for 60 s after the command, null otherwise): `{id, at, text, action, ok, message}` + per action
 `booking_id` / `sound` / `selfie_url, qr_svg, expires_at` / `break_until`. `action` is `book`, `sound`, `selfie`,
-`timer`, `timer_stop`, `unknown` or `wake` (a lone "Okay Gleb": "Yes? Say the command", the next sentence within 8 s
+`break`, `break_end`, `unknown` or `wake` (a lone "Okay Gleb": "Yes? Say the command", the next sentence within 8 s
 is the command; several "Okay Gleb, ..." in one breath each run); `ok: false` means `message` says what's wrong ("Say a time: ...").
 The page (done, Gleb): "Listening…" while `listening`; when `last.id` changes a card "Gleb heard" shows `text` and
 `message` (8 s, a selfie's `qr_svg` for 60 s) and the display **says** `message` (speech synthesis, English). Answers
