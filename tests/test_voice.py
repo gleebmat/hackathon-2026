@@ -108,3 +108,8 @@ def test_audio_chunks_become_one_utterance(monkeypatch):
     listener.submit(ROOM, seal(1, tone[16000:]))
     room_id, pcm = listener.todo.get_nowait()
     assert room_id == ROOM and len(pcm) == len(tone)
+
+
+def test_velxio_gaps_are_cut_out():
+    a = np.array([5, -3] + [0] * 20 + [7, 0, 0, 9] + [0] * 8, dtype="<i2")
+    assert voice.without_gaps(a).tolist() == [5, -3, 7, 0, 0, 9]   # short zero runs are real audio

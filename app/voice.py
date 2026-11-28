@@ -43,8 +43,8 @@ LISTENING_FOR = 1.5      # seconds after a chunk the display still shows "listen
 SHOW_FOR = timedelta(seconds=60)
 BOOK_HOURS, BOOK_SEATS = 1.0, 1
 VOICE_EMAIL = "voice@display.local"
-# Whisper reads this before the speech: it then writes "Gleb" (not "Glib") and the command words the way we parse them.
-PROMPT = "Okay Gleb, book the room at 3 pm. Okay Gleb, play rain. Okay Gleb, take a selfie. Okay Gleb, set a timer."
+HOTWORDS = "Okay Gleb"   # makes Whisper write "Gleb", not "Glib" (a full example prompt made it repeat it in silence)
+NO_SPEECH = 0.6          # Whisper's own "this was no speech" probability above which a segment is dropped
 
 WAKE = ("ok", "okay", "okey", "o.k")
 NUMBERS = {w: i for i, w in enumerate("zero one two three four five six seven eight nine ten eleven twelve thirteen "
@@ -236,6 +236,18 @@ def state(room_id: str, now: datetime) -> dict:
 
 # --- audio from the board ---
 
+def without_gaps(samples: np.ndarray) -> np.ndarray:
+    """Drops runs of 8+ exact zeros: in Velxio the microphone has holes where no audio came in (a real microphone
+    never gives that many zeros in a row), and Whisper understands the speech better without them."""
+    zero = np.concatenate([[0], (samples == 0).astype(np.int8), [0]])
+    edges = np.diff(zero)
+    keep = np.ones(len(samples), bool)
+    for start, end in zip(np.flatnonzero(edges == 1), np.flatnonzero(edges == -1)):
+        if end - start >= 8:
+            keep[start:end] = False
+    return samples[keep]
+
+
 class Voice:
     """Puts the board's audio chunks together per room and transcribes each utterance in a background thread."""
 
@@ -271,10 +283,13 @@ class Voice:
             self.todo.put((room_id, pcm[: MAX_SECONDS * RATE * 2]))
 
     def transcribe(self, pcm: bytes) -> str:
-        audio = np.frombuffer(pcm[: len(pcm) // 2 * 2], dtype="<i2").astype(np.float32) / 32768.0
-        segments, _ = self.model.transcribe(audio, language="en", beam_size=5, initial_prompt=PROMPT,
-                                            condition_on_previous_text=False, vad_filter=False)
-        return " ".join(s.text.strip() for s in segments).strip()
+        audio = without_gaps(np.frombuffer(pcm[: len(pcm) // 2 * 2], dtype="<i2"))
+        if len(audio) < RATE // 4:
+            return ""
+        # The VAD filter and the no-speech check stop Whisper from "hearing" words in silence or hiss.
+        segments, _ = self.model.transcribe(audio.astype(np.float32) / 32768.0, language="en", beam_size=5,
+                                            hotwords=HOTWORDS, condition_on_previous_text=False, vad_filter=True)
+        return " ".join(s.text.strip() for s in segments if s.no_speech_prob < NO_SPEECH).strip()
 
     def load(self) -> None:
         """On the NVIDIA GPU when there is one and the CUDA libraries are installed (~0.3 s per command), else on the
