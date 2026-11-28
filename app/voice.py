@@ -68,8 +68,8 @@ WAKE = ("ok", "okay", "okey", "o.k", "hey", "hi")
 NUMBERS = {w: i for i, w in enumerate("zero one two three four five six seven eight nine ten eleven twelve thirteen "
                                       "fourteen fifteen sixteen seventeen eighteen nineteen twenty".split())}
 NUMBERS.update({"thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "a": 1, "an": 1})
-SOUND_WORDS = {"rain": "rain", "rainy": "rain", "raining": "rain", "ocean": "ocean", "sea": "ocean", "waves": "ocean",
-               "beach": "ocean", "forest": "forest", "birds": "forest", "nature": "forest", "woods": "forest",
+SOUND_WORDS = {"rain": "rain", "rainy": "rain", "raining": "rain", "ring": "rain", "ocean": "ocean", "sea": "ocean",
+               "waves": "ocean", "beach": "ocean", "forest": "forest", "birds": "forest", "nature": "forest", "woods": "forest",
                "jungle": "forest", "cafe": "cafe", "café": "cafe", "coffee": "cafe", "restaurant": "cafe",
                "chatter": "cafe", "white": "white", "pink": "pink", "brown": "brown"}
 VOLUME_STEP = 20
@@ -435,7 +435,7 @@ class Voice:
             recognizer.AcceptWaveform(audio.astype("<i2").tobytes())
             return json.loads(recognizer.FinalResult())["text"].replace("[unk]", "").strip()
         # The VAD filter and the no-speech check stop Whisper from "hearing" words in silence or hiss.
-        segments, _ = self.model.transcribe(audio.astype(np.float32) / 32768.0, language="en", beam_size=5,
+        segments, _ = self.model.transcribe(audio.astype(np.float32) / 32768.0, language="en", beam_size=1,
                                             hotwords=HOTWORDS, condition_on_previous_text=False, vad_filter=True)
         return " ".join(s.text.strip() for s in segments if s.no_speech_prob < NO_SPEECH).strip()
 
@@ -462,13 +462,19 @@ class Voice:
         if ctranslate2.get_cuda_device_count() > 0:
             try:
                 self.model = WhisperModel(self.model_name, device="cuda", compute_type="float16")
-                self.transcribe(b"\0" * RATE)   # the CUDA libraries load on first use: fail here, not later
+                self.warm_up()   # the CUDA libraries load on first use: fail here, not later
                 self.device = "GPU"
                 return
             except Exception as exc:
                 log.warning("Whisper on the GPU failed (%s), using the CPU", exc)
         self.model = WhisperModel(self.model_name, device="cpu", compute_type="int8")
+        self.warm_up()
         self.device = "CPU"
+
+    def warm_up(self) -> None:
+        """One run on a second of faint noise at start, so the first real command isn't slow (~8 s: the GPU's
+        libraries and kernels load on first use). Silence wouldn't do: transcribe() drops runs of zeros."""
+        self.transcribe(np.random.default_rng(0).normal(0, 30, RATE).astype("<i2").tobytes())
 
     def work(self) -> None:
         try:

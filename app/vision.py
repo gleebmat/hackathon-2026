@@ -128,9 +128,17 @@ class Vision:
 
     def __init__(self, key: bytes, record: Callable[[str, int, int], None]):
         import onnxruntime   # imported here so the backend and tests run without it when vision is off
-        self.session = onnxruntime.InferenceSession(str(MODEL), providers=["CPUExecutionProvider"])
+        options = onnxruntime.SessionOptions()
+        providers = ["CPUExecutionProvider"]
+        if "DmlExecutionProvider" in onnxruntime.get_available_providers():
+            # onnxruntime-directml (Windows): YOLO on any graphics card via DirectX, ~40 ms per frame instead of ~300 ms
+            options.enable_mem_pattern = False
+            options.execution_mode = onnxruntime.ExecutionMode.ORT_SEQUENTIAL
+            providers.insert(0, "DmlExecutionProvider")
+        self.session = onnxruntime.InferenceSession(str(MODEL), options, providers=providers)
         self.input = self.session.get_inputs()[0].name
         self.size = self.session.get_inputs()[0].shape[2]
+        self.session.run(None, {self.input: np.zeros((1, 3, self.size, self.size), np.float32)})   # warm-up
         self.key, self.record = key, record
         self.latest: dict[str, bytes] = {}
         self.rooms: dict[str, Room] = defaultdict(Room)
@@ -142,6 +150,7 @@ class Vision:
             handler.setFormatter(logging.Formatter("%(asctime)s camera: %(message)s", "%H:%M:%S"))
             log.addHandler(handler)
             log.setLevel(logging.INFO)
+        log.info("%s on %s", MODEL.name, "the GPU (DirectML)" if providers[0] == "DmlExecutionProvider" else "the CPU")
         threading.Thread(target=self.run, daemon=True, name="vision").start()
 
     def submit(self, room_id: str, payload: bytes) -> None:
