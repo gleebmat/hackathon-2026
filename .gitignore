@@ -22,6 +22,10 @@ htmlcov/
 .env.*
 !.env.example
 
+# Room display token and link (app/display.py), tunnel address (tools/tunnel.py)
+display_token.txt
+display_url.txt
+
 # Logs and temp files
 *.log
 *.tmp

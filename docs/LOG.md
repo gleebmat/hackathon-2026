@@ -95,6 +95,8 @@ and left items (yes/no) reach the website. 50 tests pass. Runbook: `README.md`.
   Live in Velxio: its mic delivers only ~25% of the sound (Whisper even "heard" the prompt in the silence: fixed with
   VAD + hotword only), so the laptop microphone stands in while the board runs (`SEND_SPEECH 0` in the sketch keeps
   frames at ~0.4 s). Voice selfie through the speakers -> laptop mic -> board camera worked.
+- Gleb (28 Nov): display on another device: the window opens on the tunnel address, its link is logged and saved in
+  `display_url.txt`, the token is kept in `display_token.txt` (both gitignored), so a copied link survives restarts.
 
 ---
 

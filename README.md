@@ -61,7 +61,10 @@ API docs: http://localhost:8000/docs. The map alone: http://localhost:8000/map3d
   window (Edge or Chrome) that acts as its touch display: book-a-room QR, soundscapes, selfie QR (your webcam),
   take a break, SOS (simulated police call), a break reminder every 45 min and a fire-alarm alert for deaf students
   (from the alarm's sound); a sideways-scrolling row of big buttons sized for the E84 kit's 4.3" 800x480 screen
-  (`web/display.html`, API in `docs/PLAN.md`, "Room display"). It closes when the board stops. Chrome somewhere else:
+  (`web/display.html`, API in `docs/PLAN.md`, "Room display"). It closes when the board stops. **On another device**
+  (Velxio needs this laptop's camera): with the tunnel running the window opens on the public address, so close it
+  and open the same display elsewhere with its link (window menu > Copy URL, the backend log, or `display_url.txt`);
+  the link keeps working after restarts (token in `display_token.txt`). Chrome somewhere else:
   set `DISPLAY_BROWSER`. Without the board: `$env:DISPLAY_TOKEN='dev-display'`, start the backend, open
   http://localhost:8000/display.html?room=Z.1.04&token=dev-display.
 - **Voice commands:** say "Okay Gleb, book the room at 3 pm" (or "play rain", "take a selfie", "set a timer for

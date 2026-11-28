@@ -140,3 +140,19 @@ def test_board_with_display_is_online(app_env):
     assert c.get(f"/api/display/{ROOM}").json()["board_online"] is False
     assert c.post("/api/readings", json={"room_id": ROOM, "noise_db": 40, "display": True}).status_code == 200
     assert c.get(f"/api/display/{ROOM}").json()["board_online"] is True
+
+
+def test_display_link_for_other_devices(tmp_path, monkeypatch):
+    monkeypatch.delenv("DISPLAY_TOKEN", raising=False)
+    monkeypatch.setattr(display, "TOKEN_FILE", tmp_path / "display_token.txt")
+    first = display.load_token()
+    assert len(first) > 15 and display.load_token() == first                 # kept: a copied link keeps working
+    monkeypatch.setenv("DISPLAY_TOKEN", "dev-display")
+    assert display.load_token() == "dev-display"
+    launcher = display.Launcher.__new__(display.Launcher)
+    launcher.port = 8000
+    monkeypatch.setattr(display, "TUNNEL_FILE", tmp_path / "tunnel_url.txt")
+    monkeypatch.delenv("PUBLIC_URL", raising=False)
+    assert launcher.url("Z.1.04").startswith("http://localhost:8000/display.html?room=Z.1.04&token=")
+    display.TUNNEL_FILE.write_text("https://demo.trycloudflare.com")
+    assert launcher.url("Z.1.04").startswith("https://demo.trycloudflare.com/display.html?room=Z.1.04&token=")
