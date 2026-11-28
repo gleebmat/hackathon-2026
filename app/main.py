@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError
 
-from app import assistant, auth, booking, campus_sim, clock, db, display, mqtt_feed, vision
+from app import assistant, auth, booking, campus_sim, clock, db, display, mqtt_feed, vision, voice
 from app.booking import ApiError
 
 WEB_DIR = db.ROOT / "web"
@@ -28,7 +28,9 @@ async def lifespan(_app: FastAPI):
     mqtt_client = None
     if os.environ.get("MQTT_FEED", "1") != "0":
         detector = vision.start(vision_reading)
-        mqtt_client = mqtt_feed.start(mqtt_reading, detector.submit if detector else None)
+        listener = voice.start(vision.frame_key(), voice_command)
+        mqtt_client = mqtt_feed.start(mqtt_reading, detector.submit if detector else None,
+                                      listener.submit if listener else None)
     display.start(int(os.environ.get("PORT", "8000")))
     yield
     if mqtt_client:
@@ -333,7 +335,7 @@ def display_state(room_id: str, request: Request, conn: Conn):
             "bookings_now": state["bookings_now"], "break_until": state["break_until"],
             "sound": display.sound(room_id), "sounds": list(display.SOUNDS),
             "emergency": emergency_out(emergency) if emergency else None,
-            "booking_url": booking_link(request, room_id)}
+            "booking_url": booking_link(request, room_id), "voice": voice.state(room_id, now)}
 
 
 @app.get("/api/display/{room_id}/qr")
@@ -363,21 +365,13 @@ class BreakRequest(BaseModel):
 def display_break(room_id: str, body: BreakRequest, conn: Conn, token: DisplayToken = None):
     """Everyone in the room steps out for a few minutes: the booking isn't released as a ghost meanwhile."""
     display_room(conn, room_id, token)
-    now = clock.now()
-    current = booking.current_bookings(conn, room_id, now)
-    if not current:
-        raise ApiError(409, "Nobody has booked this room right now")
-    until = (now + timedelta(minutes=body.minutes)).isoformat(timespec="seconds")
-    conn.executemany("UPDATE bookings SET break_until = ? WHERE id = ?", [(until, b["id"]) for b in current])
-    return {"room_id": room_id, "break_until": until}
+    return {"room_id": room_id, "break_until": booking.start_break(conn, room_id, body.minutes, clock.now())}
 
 
 @app.delete("/api/display/{room_id}/break")
 def display_break_end(room_id: str, conn: Conn, token: DisplayToken = None):
     display_room(conn, room_id, token)
-    now = clock.now().isoformat(timespec="seconds")
-    conn.execute("UPDATE bookings SET break_until = ? WHERE room_id = ? AND status = 'active' AND break_until > ?",
-                 (now, room_id, now))
+    booking.end_break(conn, room_id, clock.now())
     return {"room_id": room_id, "break_until": None}
 
 
@@ -510,6 +504,12 @@ def mqtt_reading(payload: dict) -> bool:
     except ValidationError:
         return False
     return in_transaction(lambda conn: save_reading(conn, body))
+
+
+def voice_command(room_id: str, text: str) -> None:
+    """A sentence the board's microphone heard (app/voice.py): runs it when it starts with "Okay Gleb"."""
+    base = display.public_url(f"http://localhost:{os.environ.get('PORT', '8000')}")
+    in_transaction(lambda conn: voice.handle(conn, room_id, text, clock.now(), base))
 
 
 def vision_reading(room_id: str, people: int, left_items: int) -> bool:

@@ -315,6 +315,23 @@ def create_booking(conn: sqlite3.Connection, user_id: int, req: dict, now: datet
     return booking_out(conn, row, now, user_id)
 
 
+def start_break(conn: sqlite3.Connection, room_id: str, minutes: int, now: datetime) -> str:
+    """Everyone steps out for a few minutes (room display button or voice timer): the booking isn't released as a
+    ghost meanwhile. Returns when the break ends."""
+    current = current_bookings(conn, room_id, now)
+    if not current:
+        raise ApiError(409, "Nobody has booked this room right now")
+    until = (now + timedelta(minutes=minutes)).isoformat(timespec="seconds")
+    conn.executemany("UPDATE bookings SET break_until = ? WHERE id = ?", [(until, b["id"]) for b in current])
+    return until
+
+
+def end_break(conn: sqlite3.Connection, room_id: str, now: datetime) -> None:
+    stamp = now.isoformat(timespec="seconds")
+    conn.execute("UPDATE bookings SET break_until = ? WHERE room_id = ? AND status = 'active' AND break_until > ?",
+                 (stamp, room_id, stamp))
+
+
 def suggest(conn: sqlite3.Connection, start: datetime, hours: float, mode: str, seats: int, purpose: str,
             now: datetime, exclude: str | None = None) -> list[dict]:
     """Rooms that can take this booking: quietest first for quiet study, otherwise the tightest fit."""

@@ -222,6 +222,27 @@ Shown without a button:
   board the same check is a Goertzel filter at ~3.1 kHz on the PDM microphone.
 - Demo: `?demo=1` then key **W** = break reminder, **F** = fire alarm for 15 s.
 
+#### Voice commands ("Okay Gleb, ...", gleb-claude: `app/voice.py`, board sketch; display part: Arshia)
+The board's microphone is read all the time; speech (clearly louder than the room's background, 0.5 s before until
+0.8 s of quiet, max 8 s) goes encrypted with the frame key to `aau-hack26/rooms/<room>/audio` (16-byte counter
+block + AES-128-CTR of [flag byte, 1 = last piece] + 16 kHz 16-bit mono PCM, 0.5 s per message; no frames while
+speech is sent). The backend turns it into text with **Whisper small.en** (faster-whisper; NVIDIA GPU ~0.3 s per
+command, CPU ~3 s) and only acts on sentences that start with "Okay Gleb"; nothing is stored. Commands:
+
+| Say "Okay Gleb, ..." | Does |
+|---|---|
+| book the room at 3 pm / at 14:30 / now | books this room for 1 hour, 1 person, from that time (half hours; "now" = this half hour), account "Voice booking"; no time → asks for one |
+| play rain / ocean / forest / cafe / white / pink / brown (noise) | soundscape, only while the room is booked (as on the display); "stop the sound" |
+| take a selfie | selfie from the board camera, with QR code |
+| set a timer for 10 minutes | take a break (5-30 min); no minutes → asks; "stop the timer" ends it |
+
+`GET /api/display/{room}` → `voice: {listening, last}`. `listening`: speech is arriving right now (show a mic).
+`last` (for 60 s after the command, null otherwise): `{id, at, text, action, ok, message}` + per action
+`booking_id` / `sound` / `selfie_url, qr_svg, expires_at` / `break_until`. `action` is `book`, `sound`, `selfie`,
+`timer`, `timer_stop` or `unknown`; `ok: false` means `message` says what's wrong ("Say a time: ...").
+For the page: when `last.id` changes, show "Heard: {text}" and `message` for a few seconds; on a selfie show
+`qr_svg`; sound and break already come through `sound` / `break_until`.
+
 ### Frontend flow (claude-3 / Martha; every call above is live on `uvicorn app.main:app`)
 1. **Login page:** `POST /api/login` or `POST /api/register`, then the main page. On load, `GET /api/me`; 401 →
    login page. The session is a cookie, so the frontend never stores a token (serve `web/` from the backend).

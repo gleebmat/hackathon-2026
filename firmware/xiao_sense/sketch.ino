@@ -8,6 +8,10 @@
 // yes/no only, ~1 s per frame in Velxio.
 // Noise: PDM microphone level (approximate: silence ~30 dB, full scale ~90 dB), every loop, as JSON on
 // aau-hack26/rooms/<room>/readings: {"room_id":"Z.1.04","noise_db":47.0} (+ "presence","person_score" in fallback).
+// Voice commands ("Okay Gleb, play rain"): the microphone is read all the time in its own task; when it gets clearly
+// louder than the room's background, that speech (from 0.5 s before, until 0.8 s of quiet, at most 8 s) goes
+// encrypted like the frames to aau-hack26/rooms/<room>/audio, 16 kHz 16-bit, in 0.5 s pieces. The backend
+// (app/voice.py) turns it into text with Whisper and runs the command. Only with frame_key.h.
 // In Velxio: Camera button = your webcam, Mic button = your microphone (off = test pattern / 440 Hz tone).
 // Display + speaker: the XIAO has none, so HAS_DISPLAY adds "display":true to every reading and the backend opens a
 // small window on the laptop that acts as the room's touch display and speaker while this board runs (app/display.py).
@@ -84,7 +88,6 @@ bool startCamera() {
   c.fb_location = CAMERA_FB_IN_DRAM;      // the simulator can't put frame buffers in PSRAM yet
   c.grab_mode = CAMERA_GRAB_LATEST;
   rgb = (uint8_t*)heap_caps_malloc(320 * 240 * 3, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-  sealed = (uint8_t*)heap_caps_malloc(SEALED_MAX, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   if (!rgb || !sealed) return false;
   // the raw frame must fit in internal RAM: take the biggest size that does
   const framesize_t sizes[] = {FRAMESIZE_QVGA, FRAMESIZE_HQVGA, FRAMESIZE_QQVGA};
@@ -141,25 +144,71 @@ float personScore(camera_fb_t* fb) {
   return (out->data.int8[1] - out->params.zero_point) * out->params.scale;   // index 1 = person
 }
 
-// Approximate sound level: RMS of ~32 ms of 16 kHz audio.
-float noiseDb() {
+// --- microphone: read all the time in its own task (noise level + speech for voice commands) ---
+const int RATE = 16000, BLOCK = 512;                             // 32 ms blocks
+const uint32_t RING = RATE * 4;                                  // the last 4 s of audio (PSRAM)
+const float SPEECH_ABOVE = 12;                                   // dB over the room's background = someone talks
+const int PRE_BLOCKS = 16, HANG_BLOCKS = 25, MAX_BLOCKS = 250;   // keep 0.5 s before, end after 0.8 s quiet, max 8 s
+const uint32_t CHUNK = 8000;                                     // samples per MQTT message (0.5 s, 16 KB)
+int16_t* ring = nullptr;
+uint8_t* audioOut = nullptr;                                     // flag byte + one chunk of PCM (little-endian)
+volatile uint32_t written = 0;                                   // samples so far (ring position = written % RING)
+volatile uint32_t utterFrom = 0, utterTo = 0;                    // the speech to send; utterTo = 0 while it goes on
+volatile bool utterance = false;                                 // speech waits to be (fully) sent
+volatile float levelDb = -1, floorDb = 40;                       // last block's level, the room's background level
+
+// Approximate sound level of one block (silence ~30 dB, full scale ~90 dB); -1 = no samples from the mic.
+float blockDb(const int16_t* s, int n) {
   double sum = 0;
-  int n = 0;
-  for (int i = 0; i < 512; i++) {
-    int s = mic.read();
-    if (s == 0 || s == -1) continue;
-    int16_t v = (int16_t)s;
-    sum += (double)v * v;
-    n++;
+  int used = 0;
+  for (int i = 0; i < n; i++) {
+    if (s[i] == 0 || s[i] == -1) continue;
+    sum += (double)s[i] * s[i];
+    used++;
   }
-  if (n == 0) return -1;
-  double dbfs = 20.0 * log10(sqrt(sum / n) / 32768.0 + 1e-9);
-  return constrain(90.0 + dbfs, 30.0, 95.0);
+  if (used == 0) return -1;
+  return constrain(90.0 + 20.0 * log10(sqrt(sum / used) / 32768.0 + 1e-9), 30.0, 95.0);
+}
+
+void micTask(void*) {
+  static int16_t block[BLOCK];
+  bool talking = false;
+  int quiet = 0, blocks = 0;
+  for (;;) {
+    const int got = mic.readBytes((char*)block, sizeof block) / 2;
+    if (got <= 0) {
+      delay(10);
+      continue;
+    }
+    for (int i = 0; i < got; i++) ring[(written + i) % RING] = block[i];
+    written += got;
+    const float db = blockDb(block, got);
+    levelDb = db;
+    if (db < 0) continue;
+    if (!talking) {
+      floorDb = floorDb * 0.98 + db * 0.02;   // follows the room slowly (also the display's own soundscape)
+      if (db > floorDb + SPEECH_ABOVE && !utterance) {
+        talking = true;
+        quiet = blocks = 0;
+        const uint32_t pre = PRE_BLOCKS * BLOCK + got;
+        utterFrom = written > pre ? written - pre : 0;
+        utterTo = 0;
+        utterance = true;
+      }
+    } else {
+      blocks++;
+      quiet = db > floorDb + SPEECH_ABOVE - 4 ? 0 : quiet + 1;
+      if (quiet >= HANG_BLOCKS || blocks >= MAX_BLOCKS) {
+        talking = false;
+        utterTo = written;
+      }
+    }
+  }
 }
 
 WiFiClient net;
 PubSubClient mqtt(net);
-String readingsTopic, frameTopic;
+String readingsTopic, frameTopic, audioTopic;
 
 bool mqttReady() {
   if (WiFi.status() != WL_CONNECTED) return false;
@@ -171,15 +220,9 @@ bool mqttReady() {
 }
 
 #if SEND_FRAMES
-// Encodes the frame as JPEG, encrypts it (AES-128-CTR, fresh random counter block) and streams it to the frame topic.
-bool sendFrame(camera_fb_t* fb, size_t& jpgLen) {
-  uint8_t* jpg = nullptr;
-  jpgLen = 0;
-  if (!mqttReady() || !frame2jpg(fb, 80, &jpg, &jpgLen)) return false;
-  if (jpgLen + 16 > SEALED_MAX) {
-    free(jpg);
-    return false;
-  }
+// Encrypts data (AES-128-CTR, fresh random counter block in front) and streams it to the topic.
+bool publishSealed(const String& topic, const uint8_t* data, size_t len) {
+  if (!sealed || len + 16 > SEALED_MAX || !mqttReady()) return false;
   // Counter mode by hand, one 16-byte block at a time: the AES unit's bulk (DMA) mode can't read PSRAM in Velxio.
   uint8_t counter[16], stream[16];
   esp_fill_random(counter, 16);
@@ -187,21 +230,68 @@ bool sendFrame(camera_fb_t* fb, size_t& jpgLen) {
   mbedtls_aes_context aes;
   mbedtls_aes_init(&aes);
   mbedtls_aes_setkey_enc(&aes, FRAME_KEY, 128);
-  for (size_t i = 0; i < jpgLen; i += 16) {
+  for (size_t i = 0; i < len; i += 16) {
     mbedtls_aes_crypt_ecb(&aes, MBEDTLS_AES_ENCRYPT, counter, stream);
-    for (size_t k = 0; k < 16 && i + k < jpgLen; k++) sealed[16 + i + k] = jpg[i + k] ^ stream[k];
+    for (size_t k = 0; k < 16 && i + k < len; k++) sealed[16 + i + k] = data[i + k] ^ stream[k];
     for (int b = 15; b >= 0 && ++counter[b] == 0; b--) {}   // 128-bit big-endian counter + 1
   }
   mbedtls_aes_free(&aes);
-  free(jpg);
-  const size_t n = jpgLen + 16;
-  return mqtt.beginPublish(frameTopic.c_str(), n, false) && mqtt.write(sealed, n) == n && mqtt.endPublish();
+  const size_t n = len + 16;
+  return mqtt.beginPublish(topic.c_str(), n, false) && mqtt.write(sealed, n) == n && mqtt.endPublish();
 }
+
+// Encodes the frame as JPEG and sends it encrypted to the frame topic.
+bool sendFrame(camera_fb_t* fb, size_t& jpgLen) {
+  uint8_t* jpg = nullptr;
+  jpgLen = 0;
+  if (!mqttReady() || !frame2jpg(fb, 80, &jpg, &jpgLen)) return false;
+  const bool ok = publishSealed(frameTopic, jpg, jpgLen);
+  free(jpg);
+  return ok;
+}
+
+uint32_t sentTo = 0;
+bool streaming = false;
+
+// Sends what is new of the current speech; its last message has flag 1 (also when nothing is left but the flag).
+void sendSpeech() {
+  if (!utterance || !audioOut || !mqttReady()) return;
+  if (!streaming) {
+    streaming = true;
+    sentTo = utterFrom;
+    Serial.println("speech: sending");
+  }
+  const uint32_t to = utterTo;   // 0 = still talking
+  const uint32_t end = to ? to : written;
+  if (end - sentTo > RING - BLOCK) sentTo = end - (RING - BLOCK);   // fell behind: the oldest audio is gone
+  do {
+    const uint32_t n = min(end - sentTo, CHUNK);
+    if (n == 0 && !to) return;
+    const bool last = to && sentTo + n >= to;
+    audioOut[0] = last ? 1 : 0;
+    for (uint32_t i = 0; i < n; i++) {
+      const int16_t v = ring[(sentTo + i) % RING];
+      audioOut[1 + 2 * i] = v & 0xff;
+      audioOut[2 + 2 * i] = (v >> 8) & 0xff;
+    }
+    publishSealed(audioTopic, audioOut, 1 + 2 * n);
+    sentTo += n;
+    if (last) {
+      streaming = false;
+      utterance = false;
+      Serial.println("speech: done");
+      return;
+    }
+  } while (sentTo < end);
+}
+#else
+void sendSpeech() {}
 #endif
 
 void setup() {
   Serial.begin(115200);
   delay(300);
+  sealed = (uint8_t*)heap_caps_malloc(SEALED_MAX, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   camOk = startCamera();
   if (camOk) Serial.printf("CAM OK (%dx%d)\n", FW, FH);
   else Serial.println("CAM FAILED");
@@ -212,7 +302,10 @@ void setup() {
     Serial.println("FRAMES ON: people and items are detected by the backend");
   }
   mic.setPinsPdmRx(42, 41);
-  micOk = mic.begin(I2S_MODE_PDM_RX, 16000, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_MONO);
+  micOk = mic.begin(I2S_MODE_PDM_RX, RATE, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_MONO);
+  ring = (int16_t*)heap_caps_malloc(RING * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  audioOut = (uint8_t*)heap_caps_malloc(1 + 2 * CHUNK, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  micOk = micOk && ring && audioOut && xTaskCreatePinnedToCore(micTask, "mic", 4096, nullptr, 2, nullptr, 0) == pdPASS;
   Serial.println(micOk ? "MIC OK" : "MIC FAILED");
   WiFi.mode(WIFI_STA);
   WiFi.begin("Velxio-GUEST");   // Velxio's built-in open network; use your own SSID on the real board
@@ -220,20 +313,25 @@ void setup() {
   Serial.println(WiFi.status() == WL_CONNECTED ? "WIFI OK" : "WIFI FAILED");
   readingsTopic = String("aau-hack26/rooms/") + ROOM_ID + "/readings";
   frameTopic = String("aau-hack26/rooms/") + ROOM_ID + "/frame";
+  audioTopic = String("aau-hack26/rooms/") + ROOM_ID + "/audio";
   mqtt.setServer(MQTT_HOST, MQTT_PORT);
 }
 
 uint32_t lastFrame = 0, sent = 0, failed = 0;
 
 void loop() {
-  if (millis() - lastFrame < FRAME_EVERY_MS) delay(FRAME_EVERY_MS - (millis() - lastFrame));
+  while (millis() - lastFrame < FRAME_EVERY_MS) {   // speech goes out as soon as it is there
+    sendSpeech();
+    mqtt.loop();
+    delay(20);
+  }
   lastFrame = millis();
   String json = String("{\"room_id\":\"") + ROOM_ID + "\"";
-  float db = micOk ? noiseDb() : -1;
+  const float db = micOk ? levelDb : -1;
   if (db >= 0) json += ",\"noise_db\":" + String(db, 1);
   if (HAS_DISPLAY) json += ",\"display\":true";
 
-  camera_fb_t* fb = camOk ? esp_camera_fb_get() : nullptr;
+  camera_fb_t* fb = camOk && !utterance ? esp_camera_fb_get() : nullptr;   // no frames while speech is sent
   if (fb) {
 #if SEND_FRAMES
     const uint32_t t0 = millis();
@@ -253,7 +351,7 @@ void loop() {
     }
 #endif
     esp_camera_fb_return(fb);
-  } else if (camOk) {
+  } else if (camOk && !utterance) {
     Serial.println("no camera frame (is the Camera button on?)");
   }
   json += "}";

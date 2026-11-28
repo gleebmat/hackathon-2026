@@ -88,6 +88,10 @@ and left items (yes/no) reach the website. 50 tests pass. Runbook: `README.md`.
 
 - Gleb (28 Nov): v1.1 = main + #43 (map full screen, top bar, mobile) + #46 (display sounds only while booked) + #47 (page
   addresses, many devices); only graphify files conflicted; 79 tests pass, site and display checked live.
+- Gleb (28 Nov): voice commands "Okay Gleb, ..." (book the room at a time, play a sound, selfie, timer = break):
+  sketch streams speech encrypted over MQTT, `app/voice.py` with Whisper small.en (GPU 0.2-0.3 s, CPU ~3 s), break
+  logic moved to `booking.start_break/end_break`. Tested: 102 tests; Windows TTS audio sent over the real broker for
+  every command. -> Arshia: `voice` in `/api/display/{room}` (PLAN, "Voice commands") for "Heard: ..." on the display.
 
 ---
 

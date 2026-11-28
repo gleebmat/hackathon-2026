@@ -3,8 +3,9 @@ and the backend subscribes, so the laptop never has to be reachable from the int
 
 Topic: aau-hack26/rooms/<room_id>/readings   Payload: the same JSON as POST /api/readings.
 Topic: aau-hack26/rooms/<room_id>/frame      Payload: an encrypted camera JPEG (app/vision.py).
+Topic: aau-hack26/rooms/<room_id>/audio      Payload: encrypted speech from the microphone (app/voice.py).
 Settings: MQTT_HOST (default broker.hivemq.com), MQTT_PORT (1883), MQTT_TOPIC (aau-hack26/rooms/+/readings),
-MQTT_FRAME_TOPIC (aau-hack26/rooms/+/frame);
+MQTT_FRAME_TOPIC (aau-hack26/rooms/+/frame), MQTT_AUDIO_TOPIC (aau-hack26/rooms/+/audio);
 MQTT_FEED=0 turns it off (tests). The broker is public, so anyone can publish there: fine for a demo, use a private
 broker with credentials for anything real.
 """
@@ -19,11 +20,13 @@ import paho.mqtt.client as mqtt
 log = logging.getLogger(__name__)
 
 
-def start(handle: Callable[[dict], None], frame: Callable[[str, bytes], None] | None = None) -> mqtt.Client:
+def start(handle: Callable[[dict], None], frame: Callable[[str, bytes], None] | None = None,
+          audio: Callable[[str, bytes], None] | None = None) -> mqtt.Client:
     host = os.environ.get("MQTT_HOST", "broker.hivemq.com")
     port = int(os.environ.get("MQTT_PORT", "1883"))
     topic = os.environ.get("MQTT_TOPIC", "aau-hack26/rooms/+/readings")
     frame_topic = os.environ.get("MQTT_FRAME_TOPIC", "aau-hack26/rooms/+/frame")
+    audio_topic = os.environ.get("MQTT_AUDIO_TOPIC", "aau-hack26/rooms/+/audio")
     client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
 
     def on_connect(c, _userdata, _flags, reason_code, _props):
@@ -31,12 +34,17 @@ def start(handle: Callable[[dict], None], frame: Callable[[str, bytes], None] | 
         c.subscribe(topic)
         if frame:
             c.subscribe(frame_topic)
+        if audio:
+            c.subscribe(audio_topic)
 
     def on_message(_c, _userdata, msg):
         if msg.retain:
             return  # A replay on subscription is not a new heartbeat.
         if frame and mqtt.topic_matches_sub(frame_topic, msg.topic):
             frame(msg.topic.split("/")[-2], msg.payload)
+            return
+        if audio and mqtt.topic_matches_sub(audio_topic, msg.topic):
+            audio(msg.topic.split("/")[-2], msg.payload)
             return
         try:
             data = json.loads(msg.payload)

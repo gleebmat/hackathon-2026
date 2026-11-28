@@ -1,0 +1,110 @@
+import os
+from datetime import datetime
+
+import numpy as np
+import pytest
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+from fastapi.testclient import TestClient
+
+from app import display, main, voice
+from tests.test_api import NOW, app_env, book, room, time_now, user  # noqa: F401
+
+ROOM = "V.1.03"
+
+
+@pytest.fixture(autouse=True)
+def clean():
+    for state in (voice.last, voice.heard_at, display.sounds, display.selfies, display.frames):
+        state.clear()
+
+
+def say(text):
+    main.voice_command(ROOM, text)
+    return voice.last.get(ROOM)
+
+
+def shown():
+    return TestClient(main.app).get(f"/api/display/{ROOM}").json()["voice"]
+
+
+@pytest.mark.parametrize("text, cmd", [
+    ("Okay Gleb, book the room at 3 p.m.", {"action": "book", "start": datetime(2026, 11, 27, 15, 0)}),
+    ("OK, Glib. Book the room at 14:30.", {"action": "book", "start": datetime(2026, 11, 27, 14, 30)}),
+    ("Okay Gleb book the room now", {"action": "book", "start": datetime(2026, 11, 27, 10, 0)}),
+    ("Okay, Glebe, book a room at half past four", {"action": "book", "start": datetime(2026, 11, 27, 16, 30)}),
+    ("Okay Gleb, book the room.", {"action": "book", "start": None}),
+    ("Okay Gleb, play rain.", {"action": "sound", "kind": "rain"}),
+    ("Okay Gleb, play some ocean sounds", {"action": "sound", "kind": "ocean"}),
+    ("Okay Gleb, stop the sound.", {"action": "sound", "kind": "off"}),
+    ("Okay Gleb, play a sound", {"action": "sound", "kind": None}),
+    ("Okay Gleb, take a selfie!", {"action": "selfie"}),
+    ("Okay Gleb, set a timer for ten minutes.", {"action": "timer", "minutes": 10}),
+    ("Okay Gleb, set a timer for 25 minutes", {"action": "timer", "minutes": 25}),
+    ("Okay Gleb, set a timer for twenty five minutes", {"action": "timer", "minutes": 25}),
+    ("Okay Gleb, set a timer.", {"action": "timer", "minutes": None}),
+    ("Okay Gleb, stop the timer", {"action": "timer_stop"}),
+    ("Okay Gleb, what's the weather?", {"action": "unknown"}),
+    ("Let's book the room at 3 pm", None),          # no "Okay Gleb": not for us
+    ("Okay, let's go", None),
+])
+def test_parse(text, cmd):
+    assert voice.parse(text, NOW) == cmd
+
+
+def test_book_by_voice(app_env):
+    assert say("Okay Gleb, book the room.")["ok"] is False                   # the time is needed
+    r = say("Okay Gleb, book the room at 3 pm")
+    assert r["ok"] and r["message"] == f"Booked {ROOM}, 15:00-16:00, 1 person" and r["booking_id"]
+    today = TestClient(main.app).get(f"/api/rooms/{ROOM}").json()["bookings_today"]
+    assert [(b["start"][11:16], b["seats"]) for b in today] == [("15:00", 1)]
+    assert say("Okay Gleb, book the room at 3 pm")["ok"] is False           # same account, same time
+    assert say("Okay Gleb, book the room at 9 am")["message"] == "That time is in the past"
+    assert say("Hello there")["id"] == 4                                    # no "Okay Gleb": ignored
+
+
+def test_sound_only_while_booked(app_env):
+    assert say("Okay Gleb, play rain")["message"] == "Sounds only play while the room is booked"
+    assert display.sound(ROOM)["kind"] == "off"
+    assert book(user(1), room=ROOM, start="2026-11-27T10:00", seats=1).status_code == 201
+    assert say("Okay Gleb, play rain")["ok"] and display.sound(ROOM)["kind"] == "rain"
+    assert say("Okay Gleb, stop the sound")["ok"] and display.sound(ROOM)["kind"] == "off"
+
+
+def test_selfie_and_timer_by_voice(app_env):
+    assert say("Okay Gleb, take a selfie")["message"] == "The camera isn't live right now"
+    display.camera_frame(ROOM, b"\xff\xd8jpeg")
+    r = say("Okay Gleb, take a selfie")
+    assert r["ok"] and r["selfie_url"].startswith("http://localhost:8000/api/selfies/") and r["qr_svg"]
+    assert say("Okay Gleb, set a timer for 10 minutes")["message"] == "Nobody has booked this room right now"
+    book(user(1), room=ROOM, start="2026-11-27T10:00", seats=1)
+    assert say("Okay Gleb, set a timer for 3 minutes")["message"] == "A timer is 5 to 30 minutes"
+    r = say("Okay Gleb, set a timer for 10 minutes")
+    assert r["ok"] and r["break_until"] == "2026-11-27T10:15:00" and room(TestClient(main.app), ROOM)["break_until"]
+    assert say("Okay Gleb, stop the timer")["ok"] and room(TestClient(main.app), ROOM)["break_until"] is None
+
+
+def test_display_shows_the_last_command(app_env, time_now):
+    assert shown() == {"listening": False, "last": None}
+    say("Okay Gleb, play rain")
+    assert shown()["last"]["text"] == "Okay Gleb, play rain" and shown()["last"]["ok"] is False
+    time_now["t"] = NOW.replace(minute=7)
+    assert shown()["last"] is None                                          # gone after a minute
+
+
+def test_audio_chunks_become_one_utterance(monkeypatch):
+    key = os.urandom(16)
+
+    def seal(last, pcm):
+        nonce = os.urandom(16)
+        enc = Cipher(algorithms.AES(key), modes.CTR(nonce)).encryptor()
+        return nonce + enc.update(bytes([last]) + pcm) + enc.finalize()
+
+    monkeypatch.setattr(voice.Voice, "work", lambda self: None)            # no Whisper in tests
+    listener = voice.Voice(key, lambda room_id, text: None, "small.en")
+    tone = (np.sin(np.arange(voice.RATE) / 5) * 8000).astype("<i2").tobytes()   # 1 s
+    listener.submit(ROOM, seal(0, tone[:16000]))
+    assert listener.todo.empty() and voice.state(ROOM, NOW)["listening"] is True
+    listener.submit(ROOM, b"\x00" * 10)                                     # cut off: skipped, no crash
+    listener.submit(ROOM, seal(1, tone[16000:]))
+    room_id, pcm = listener.todo.get_nowait()
+    assert room_id == ROOM and len(pcm) == len(tone)
