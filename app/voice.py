@@ -53,8 +53,8 @@ log = logging.getLogger(__name__)
 
 RATE = 16000
 BLOCK = 512                                      # 32 ms, as on the board
-SPEECH_ABOVE = 12                                # dB over the room's background = someone talks
-PRE_BLOCKS, HANG_BLOCKS, MAX_BLOCKS = 16, 25, 220   # keep 0.5 s before, end after 0.8 s quiet, max 7 s
+SPEECH_ABOVE = 9                                 # dB over the room's background = someone talks
+PRE_BLOCKS, HANG_BLOCKS, MAX_BLOCKS = 31, 25, 220   # keep 1 s before (the start of "Okay"), end after 0.8 s quiet, max 7 s
 END_AFTER = 2.0          # seconds without a chunk: the utterance is over even without the "last" flag
 MAX_SECONDS = 12         # longer utterances are cut (the board stops at 8 s)
 LISTENING_FOR = 1.5      # seconds after a chunk the display still shows "listening"
