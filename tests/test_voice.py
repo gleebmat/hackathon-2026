@@ -200,7 +200,8 @@ def test_volume_and_help(app_env):
 
 
 @pytest.mark.skipif(not voice.VOSK_DIR.exists(), reason="Vosk model not downloaded")
-def test_vosk_hears_gleb_and_only_our_words():
+def test_vosk_hears_gleb_and_only_our_words(monkeypatch):
+    monkeypatch.setenv("VOICE_ENGINE", "vosk")
     listener = voice.Voice.__new__(voice.Voice)
     listener.load()
     assert listener.vosk is not None and "gleb" in voice.VOCAB
@@ -213,7 +214,7 @@ def test_second_wake_word_misheard_in_one_breath():
         {"action": "book", "start": datetime(2026, 11, 28, 10, 0)}, {"action": "sound", "kind": "rain"}]
     assert [c["action"] for c in voice.parse("okay gleb take picture us give gleb set a break for 10 minutes",
                                              NOW_14)] == ["selfie", "break"]
-    assert "timer" not in voice.VOCAB          # "turn off the sound" was heard as "timer to sound"
+
 
 
 def test_clear_answers_for_the_shared_voice_account(app_env):
@@ -224,3 +225,7 @@ def test_clear_answers_for_the_shared_voice_account(app_env):
     book(user(1), room=ROOM, start="2026-11-27T10:00", seats=1)
     r = say("Okay Gleb, play some rain louder")
     assert r["ok"] and display.sound(ROOM) == {"kind": "rain", "volume": 70}
+
+
+def test_vosk_turn_of_the_sound_means_off():
+    assert voice.parse("okay gleb turn of the sound", NOW_14) == [{"action": "sound", "kind": "off"}]

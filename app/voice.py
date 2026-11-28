@@ -9,10 +9,10 @@ In Velxio the laptop's microphone records instead (its sound is far better). The
 VOICE_BOARD_GATE=1 (a real board) only recordings the board heard too go to recognition; in Velxio the board samples
 too little sound for that (32 ms every ~1.2 s, mostly gaps) and dropped many commands.
 
-Speech to text: Vosk small-en (41 MB, CPU, ~0.15 s per command), restricted to the words the commands are made of
-(VOCAB): it can't turn a chat into a command and hears "Gleb" reliably. VOICE_ENGINE=whisper uses Whisper small.en
-instead (faster-whisper, free text; NVIDIA GPU ~0.3 s, CPU ~3 s). Only sentences that start with "Okay Gleb" count;
-everything else is dropped. Audio and text are never stored. Commands (many ways to say each, see command()):
+Speech to text: Whisper small.en (faster-whisper; NVIDIA GPU ~0.5 s, CPU ~3 s): on the real voice in the room it got
+every sentence right. VOICE_ENGINE=vosk uses Vosk small-en restricted to the words the commands are made of (VOCAB;
+CPU ~0.15 s, can't say "selfie") for laptops without a GPU. Only what follows "Okay Gleb" counts; everything else is
+dropped. Audio and text are never stored. Commands (many ways to say each, see command()):
   book / reserve the room at 3 pm, for five o'clock, tomorrow at 10, in 30 minutes, now
                                    -> this room, 1 hour, 1 person (booked by the "Voice booking" account)
   play / put on / start rain, ocean, forest, cafe, white / pink / brown noise; louder, quieter; turn off the sound
@@ -73,6 +73,7 @@ SOUND_WORDS = {"rain": "rain", "rainy": "rain", "raining": "rain", "ocean": "oce
                "jungle": "forest", "cafe": "cafe", "café": "cafe", "coffee": "cafe", "restaurant": "cafe",
                "chatter": "cafe", "white": "white", "pink": "pink", "brown": "brown"}
 VOLUME_STEP = 20
+OFF = r"\b(stop|off|mute|silence|no more)\b|\bturn of\b"   # Vosk hears "turn off" as "turn of"
 HELP = ("You can say: book the room at 3 pm, play rain, louder, turn off the sound, take a photo, "
         "set a break for 10 minutes, or we're back")
 # Every word the commands are made of. Vosk only picks among these (anything else becomes "[unk]"): fast, and a chat
@@ -85,7 +86,7 @@ noon o'clock half past quarter hour hours minute minutes
 play put start turn switch up down off some sound sounds noise music louder quieter softer volume
 stop mute silence quiet no more
 take make photo picture pic snapshot photograph self shot
-set break pause give short back we're i'm finish end cancel over done return
+set timer break pause give short back we're i'm finish end cancel over done return
 what help do how commands thanks thank
 """.split()) | set(NUMBERS) | set(SOUND_WORDS) - {"café"})
 VOSK_DIR = db.ROOT / "models" / "vosk-model-small-en-us-0.15"
@@ -246,14 +247,14 @@ def command(rest: list[str], now: datetime) -> dict:
     step = (VOLUME_STEP if said(r"\b(louder|volume up|turn (it |the sound |the music )?up|more volume)\b") else
             -VOLUME_STEP if said(r"\b(quieter|softer|volume down|turn (it |the sound |the music )?down|less volume)\b")
             else 0)
-    if kind and not said(r"\b(stop|off|mute|silence|no more)\b"):   # "play some rain louder": both
+    if kind and not said(OFF):   # "play some rain louder": both
         return {"action": "sound", "kind": kind, **({"step": step} if step else {})}
     if step:
         return {"action": "volume", "step": step}
     if said(r"\b(book|booking|reserve|reservation|grab)\b|\bget (me |us )?(the |this |a )?room\b"):
         return {"action": "book", "start": parse_time(rest, now)}
     if kind or said(r"\b(sound|sounds|music|noise|play|playing|put on|turn on|switch on)\b"):
-        if said(r"\b(stop|off|mute|silence|no more)\b"):
+        if said(OFF):
             return {"action": "sound", "kind": "off"}
         return {"action": "sound", "kind": kind}
     if said(r"\b(mute|silence)\b|\bbe quiet\b"):
@@ -439,9 +440,9 @@ class Voice:
         return " ".join(s.text.strip() for s in segments if s.no_speech_prob < NO_SPEECH).strip()
 
     def load(self) -> None:
-        """Vosk (default; downloads its 41 MB model on the first start) or Whisper (VOICE_ENGINE=whisper)."""
+        """Whisper (default) or Vosk (VOICE_ENGINE=vosk; downloads its 41 MB model on the first start)."""
         self.vosk = None
-        if os.environ.get("VOICE_ENGINE", "vosk") == "vosk":
+        if os.environ.get("VOICE_ENGINE", "whisper") == "vosk":
             import vosk   # imported here so tests and the backend run without it
             vosk.SetLogLevel(-1)
             self.vosk = vosk

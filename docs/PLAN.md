@@ -228,11 +228,11 @@ Shown without a button:
 The board's microphone is read all the time; speech (clearly louder than the room's background, 0.5 s before until
 0.8 s of quiet, max 8 s) goes encrypted with the frame key to `aau-hack26/rooms/<room>/audio` (16-byte counter
 block + AES-128-CTR of [flag byte, 1 = last piece] + 16 kHz 16-bit mono PCM, 0.5 s per message; no frames while
-speech is sent). The backend turns it into text with **Vosk small-en** (41 MB, CPU, ~0.15 s per command) restricted
-to the ~170 words the commands are made of (`VOCAB`): it hears "Gleb" reliably and a chat can't come out as a command
-(test: 35/36 spoken commands right with background noise, 0 of 6 normal sentences triggered).
-`VOICE_ENGINE=whisper` uses Whisper small.en instead (free text; GPU ~0.3 s, CPU ~3 s). Only sentences that start
-with "Okay Gleb" count; nothing is stored.
+speech is sent). The backend turns it into text with **Whisper small.en** (faster-whisper; NVIDIA GPU ~0.5 s, CPU
+~3 s; voice-activity filter and no-speech check against invented text). Compared on Gleb's real voice in the room:
+Whisper got every sentence right; small Vosk can't say "selfie", large Vosk (128 MB) heard "turn of" and took ~1 s.
+`VOICE_ENGINE=vosk` uses Vosk small-en restricted to the ~170 command words (`VOCAB`, CPU ~0.15 s) for laptops
+without a GPU. Only what follows "Okay Gleb" counts; nothing is stored.
 **In Velxio** the simulated microphone loses ~75% of the sound (holes of zeros) and the mic task slows the board
 (frames ~3 s instead of ~0.5 s), so the sketch has `SEND_SPEECH 0` and, while the board is online, the backend
 listens to the **laptop's microphone** instead (same speech rules, `VOICE_MIC=board` turns that off for a real board
