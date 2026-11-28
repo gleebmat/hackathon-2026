@@ -115,6 +115,9 @@ and left items (yes/no) reach the website. 50 tests pass. Runbook: `README.md`.
   splits commands; no "timer" in Vosk's words; "Okay Gleb" anywhere in a recording; the board is the listening
   signal, not a hard gate (it missed commands); no mic mute while the display talks. Speech model compared on the
   real voice: Whisper small.en (GPU) all right, small Vosk no "selfie", large Vosk "turn of" + 1 s: Whisper is default.
+- Gleb (28 Nov): faster models: YOLO on the GPU via onnxruntime-directml (37 ms instead of 306 ms per frame), Whisper
+  warmed up at start (first command 0.9 s instead of ~9 s) and greedy (0.43 s, same accuracy). Second full test with
+  the board: all 25 checks passed.
 
 ---
 

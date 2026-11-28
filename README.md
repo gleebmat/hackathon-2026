@@ -109,7 +109,8 @@ heavy recognition runs on the laptop, so results reach the website in about **1 
   `python tools/make_frame_key.py`; the same file must be in the Velxio project, and the backend reads it too (or
   `FRAME_KEY`). Without the key file the board falls back to Arshia's 96x96 person model on the board (yes/no only).
 - **Detection on the laptop:** `app/vision.py` runs **YOLO11s** (Ultralytics, COCO classes, exported to
-  `models/yolo11s_640.onnx`, onnxruntime on the CPU, ~150 ms per frame) on the newest frame only, so nothing queues
+  `models/yolo11s_640.onnx`; on Windows onnxruntime-directml runs it on the graphics card, ~40 ms per frame, else the
+  CPU, ~300 ms) on the newest frame only, so nothing queues
   up. The 320x240 frame is upscaled to 640, so small and far people are still found (12 of 12 and 32 of 32 on
   crowd test pictures, where YOLO11n at 320 found none). It counts **people** (score 0.45+) and things people forget:
   **backpack, handbag, bottle, cup, laptop, mouse, cell phone** (0.50+; suitcase, umbrella and book are left out because a
