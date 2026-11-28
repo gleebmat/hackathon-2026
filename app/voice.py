@@ -61,6 +61,7 @@ SOUND_WORDS = {"rain": "rain", "ocean": "ocean", "sea": "ocean", "waves": "ocean
 WAIT_FOR_COMMAND = timedelta(seconds=8)
 last: dict[str, dict] = {}       # room -> the last command and what came of it
 waiting: dict[str, datetime] = {}   # room -> when a lone "Okay Gleb" was heard (the command comes next)
+muted_until: dict[str, float] = {}  # room -> time.monotonic() until which the display is still saying an answer
 heard_at: dict[str, float] = {}  # room -> time.monotonic() of the last audio chunk
 lock = threading.Lock()
 
@@ -154,7 +155,7 @@ def command(rest: list[str], now: datetime) -> dict:
         return {"action": "timer", "minutes": minutes_in(rest)}
     if re.search(r"\b(selfie|photo|picture)\b", s):
         return {"action": "selfie"}
-    if re.search(r"\bbook", s):
+    if re.search(r"\b(book|reserv)", s):
         return {"action": "book", "start": parse_time(rest, now)}
     if re.search(r"\b(sound|music|noise|play|playing)\b", s) or any(w in SOUND_WORDS for w in rest):
         if re.search(r"\b(stop|off|silence|quiet)\b", s):
@@ -180,7 +181,7 @@ def run(conn, room_id: str, cmd: dict, now: datetime, base_url: str) -> tuple[bo
     action = cmd["action"]
     if action == "book":
         if cmd["start"] is None:
-            return False, "Say a time: \"Okay Gleb, book the room at 3 pm\" (or \"now\")", {}
+            return False, "At what time? Say for example: book the room at 3 pm, or now", {}
         req = {"room_id": room_id, "start": cmd["start"], "hours": BOOK_HOURS, "mode": "partial",
                "seats": BOOK_SEATS, "purpose": "custom", "custom_purpose": "Booked by voice"}
         b = booking.create_booking(conn, voice_user(conn), req, now)
@@ -205,7 +206,7 @@ def run(conn, room_id: str, cmd: dict, now: datetime, base_url: str) -> tuple[bo
     if action == "timer":
         minutes = cmd["minutes"]
         if minutes is None:
-            return False, "For how long? \"Okay Gleb, set a timer for 10 minutes\"", {}
+            return False, "For how long? Say for example: set a timer for 10 minutes", {}
         if not 5 <= minutes <= 30:
             return False, "A timer is 5 to 30 minutes", {}
         until = booking.start_break(conn, room_id, minutes, now)
@@ -228,7 +229,7 @@ def handle(conn, room_id: str, text: str, now: datetime, base_url: str) -> dict 
         cmd = command(rest, now)
         if cmd["action"] == "wake":
             waiting[room_id] = now
-            ok, message, extra = True, "Yes? Say the command", {}
+            ok, message, extra = True, "Yes?", {}
         else:
             try:
                 ok, message, extra = run(conn, room_id, cmd, now, base_url)
@@ -240,7 +241,14 @@ def handle(conn, room_id: str, text: str, now: datetime, base_url: str) -> dict 
             last[room_id] = {"id": n, "at": now.isoformat(timespec="seconds"), "text": said,
                              "action": cmd["action"], "ok": ok, "message": message, **extra}
         log.warning("VOICE %s: %r -> %s", room_id, said, message)
+        with lock:   # the display says the answer out loud: the laptop microphone doesn't listen meanwhile
+            muted_until[room_id] = max(muted_until.get(room_id, 0.0), time.monotonic()) + speaking_time(message)
     return last.get(room_id) if rests else None
+
+
+def speaking_time(message: str) -> float:
+    """Seconds until the display has said the answer: up to one poll (1.5 s) plus ~14 characters per second."""
+    return 2.0 + len(message) / 14
 
 
 def state(room_id: str, now: datetime) -> dict:
@@ -370,6 +378,11 @@ class Speech:
         self.parts: list[np.ndarray] | None = None
         self.quiet = 0
 
+    def reset(self) -> None:
+        """Forgets the speech so far (keeps the background level)."""
+        self.parts = None
+        self.before.clear()
+
     def feed(self, block: np.ndarray) -> np.ndarray | None:
         """One block of int16 samples; returns the whole utterance when one has just ended."""
         rms = np.sqrt(np.mean(block.astype(np.float64) ** 2)) if len(block) else 0.0
@@ -414,6 +427,11 @@ class LaptopMic:
                     speech = Speech()
                     while display.online(room_id):
                         samples = mic.read(block)[0][:, 0]
+                        with lock:
+                            muted = time.monotonic() < muted_until.get(room_id, 0.0)
+                        if muted:   # the display is talking: that's Gleb, not a person
+                            speech.reset()
+                            continue
                         utterance = speech.feed(samples)
                         if speech.parts is not None:
                             with lock:

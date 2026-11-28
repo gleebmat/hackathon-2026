@@ -97,6 +97,8 @@ and left items (yes/no) reach the website. 50 tests pass. Runbook: `README.md`.
   frames at ~0.4 s). Voice selfie through the speakers -> laptop mic -> board camera worked.
 - Gleb (28 Nov): display on another device: the window opens on the tunnel address, its link is logged and saved in
   `display_url.txt`, the token is kept in `display_token.txt` (both gitignored), so a copied link survives restarts.
+- Gleb (28 Nov): Gleb answers: the display shows "Listening…" and a "Gleb heard" card and says the answer out loud
+  (`web/display.html`, small addition to Arshia's page); mic muted while it talks; "reserve" = book.
 
 ---
 

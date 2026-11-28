@@ -14,7 +14,7 @@ ROOM = "V.1.03"
 
 @pytest.fixture(autouse=True)
 def clean():
-    for state in (voice.last, voice.heard_at, voice.waiting, display.sounds, display.selfies, display.frames):
+    for state in (voice.last, voice.heard_at, voice.waiting, voice.muted_until, display.sounds, display.selfies, display.frames):
         state.clear()
 
 
@@ -58,7 +58,7 @@ def test_several_commands_in_one_breath():
 
 
 def test_command_after_a_pause(app_env, time_now):
-    assert say("Okay Gleb.")["message"] == "Yes? Say the command"
+    assert say("Okay Gleb.")["message"] == "Yes?"
     time_now["t"] = NOW.replace(second=5)
     r = say("Book the room at 3 pm")                                        # the pause ended the first recording
     assert r["ok"] and r["text"] == "Okay Gleb, book the room at 3 pm"
@@ -138,3 +138,12 @@ def test_speech_is_cut_out_like_on_the_board():
     assert len(got) == 1                                                             # one utterance, hiss ignored
     assert len(got[0]) == (voice.PRE_BLOCKS - 1 + 30 + voice.HANG_BLOCKS) * voice.BLOCK   # 0.5 s before (with the loud block)
     assert len(voice.resample(got[0], 48000)) == len(got[0]) // 3
+
+
+def test_spoken_answers_never_trigger_gleb(app_env):
+    # the display says every answer out loud and the laptop microphone hears it: no wake words in it, and the
+    # microphone is muted while it talks
+    for text in ("Okay Gleb, book the room", "Okay Gleb, set a timer", "Okay Gleb, open Instagram", "Okay Gleb"):
+        assert voice.parse(say(text)["message"], NOW) == []
+    assert voice.muted_until[ROOM] > voice.time.monotonic() + 2
+    assert voice.parse("Okay Gleb, reserve the room at 7 pm", NOW)[0]["action"] == "book"

@@ -12,6 +12,8 @@
   Shown without a button: a break-and-water reminder every 45 minutes of study, and a fire-alarm alert for deaf
   students when the microphone hears a smoke alarm's beeps (~3 kHz, three in a row). Sound is analysed in the page and
   never recorded or sent.
+  Voice commands ("Okay Gleb, ...", heard by the backend, app/voice.py): "Listening..." while someone talks, then the
+  answer on a card and said out loud (speech synthesis); a selfie shows its QR code.
   URL options: room, token, water=<minutes> (default 45), demo=1 (keys W = break reminder, F = fire alarm test).
   API: docs/PLAN.md, "Room display".
 -->
@@ -136,6 +138,9 @@
   .mcard .row { display: flex; gap: 12px; margin-top: 6px; }
   .mcard .row .btn { flex: 1; }
   .btn.danger { background: var(--sos); color: #fff; }
+  .mcard.voice { border-top-color: var(--aau); }
+  .mcard.voice .kicker { color: var(--aau); }
+  .listen { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); background: var(--aau); color: #fff; padding: 8px 18px; font-size: 17px; font-weight: bold; z-index: 11; }
   .pulse { animation: pulse 1.6s ease-in-out infinite; }
   @keyframes pulse { 50% { opacity: .45; } }
   .banner { position: absolute; left: 0; right: 0; bottom: 0; height: 52px; background: var(--sos); color: #fff; display: flex; align-items: center; justify-content: center; gap: 10px; font-size: 17px; font-weight: bold; z-index: 5; }
@@ -311,6 +316,17 @@
   </div>
   <div class="banner hidden" id="sosBanner" role="alert"></div>
 
+  <div class="listen pulse hidden" id="listen" role="status"></div>
+  <div class="modal hidden" id="voice" role="dialog" aria-modal="true" aria-labelledby="voiceText">
+    <div class="mcard voice">
+      <span class="label kicker" id="voiceKicker"></span>
+      <h2 id="voiceText"></h2>
+      <p class="lead" id="voiceMsg" aria-live="polite"></p>
+      <div class="qr hidden" style="width:170px;height:170px;padding:8px;align-self:center" id="voiceQr"></div>
+      <div class="row"><button class="btn blue" style="height:56px" id="voiceOk" data-t="done"></button></div>
+    </div>
+  </div>
+
   <div class="toast hidden" id="toast" role="status" aria-live="polite"></div>
 </div>
 
@@ -328,6 +344,7 @@
   /* ---------- text (English / German, like the website) ---------- */
   const T = {
     en: {
+      voice_kicker: "Gleb heard", listening: "Listening…",
       lang_btn: "DE", lang_aria: "Deutsch", sos: "SOS", sos_aria: "Emergency", back: "Back", done: "Done", cancel: "Cancel",
       prev: "Previous", next: "Next", open: "Open",
       state_label: "This room now",
@@ -365,6 +382,7 @@
       err_no_camera: "no webcam here and the room camera is off."
     },
     de: {
+      voice_kicker: "Gleb hat gehört", listening: "Hört zu…",
       lang_btn: "EN", lang_aria: "English", sos: "SOS", sos_aria: "Notfall", back: "Zurück", done: "Fertig", cancel: "Abbrechen",
       prev: "Zurück", next: "Weiter", open: "Öffnen",
       state_label: "Dieser Raum jetzt",
@@ -490,8 +508,37 @@
       sound = { ...S.sound }; Synth.apply(sound);
     }
     studyTick();
-    renderRing(); renderBook(); renderSound(); renderBreak(); renderEmergency();
+    renderRing(); renderBook(); renderSound(); renderBreak(); renderEmergency(); renderVoice();
   }
+
+  /* ---------- voice commands: the backend hears "Okay Gleb, ..."; here the answer is shown and said ---------- */
+  let voiceSeen = null, voiceT;
+  function renderVoice() {
+    const v = S.voice || {};
+    $("listen").classList.toggle("hidden", !v.listening);
+    const last = v.last;
+    if (!last || last.id === voiceSeen) return;
+    const loaded = voiceSeen === null;
+    voiceSeen = last.id;
+    if (loaded && Date.now() - parseLocal(last.at) > 10000) return;   // an old answer when the page (re)loads
+    $("voiceText").textContent = `“${last.text}”`;
+    $("voiceMsg").textContent = last.message;
+    $("voiceQr").innerHTML = last.qr_svg || "";   // SVG made by our own backend (segno)
+    $("voiceQr").classList.toggle("hidden", !last.qr_svg);
+    $("voice").classList.remove("hidden");
+    say(last.message);
+    clearTimeout(voiceT);
+    voiceT = setTimeout(() => $("voice").classList.add("hidden"), last.qr_svg ? 60000 : 8000);
+  }
+  function say(text) {   // the room's speaker answers (the backend doesn't listen meanwhile)
+    try {
+      speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = "en-US";   // the commands are English (Whisper small.en)
+      speechSynthesis.speak(u);
+    } catch {}
+  }
+  $("voiceOk").addEventListener("click", () => { clearTimeout(voiceT); $("voice").classList.add("hidden"); });
 
   /* ---------- clock + date ---------- */
   function clock() {
@@ -994,6 +1041,7 @@
     $("volDown").setAttribute("aria-label", t("vol_down")); $("volUp").setAttribute("aria-label", t("vol_up"));
     $("sosAskKicker").innerHTML = ic("alert") + t("sos_kicker"); $("sosOpenKicker").innerHTML = ic("phone") + t("sos_open_kicker");
     $("remindIcon").innerHTML = ic("drop");
+    $("voiceKicker").textContent = t("voice_kicker"); $("listen").textContent = t("listening");
     clock(); renderRing(); renderSound(); renderBreak();
     if (S) render();
   }

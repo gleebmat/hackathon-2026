@@ -245,8 +245,9 @@ with `SEND_SPEECH 1`). Commands:
 `booking_id` / `sound` / `selfie_url, qr_svg, expires_at` / `break_until`. `action` is `book`, `sound`, `selfie`,
 `timer`, `timer_stop`, `unknown` or `wake` (a lone "Okay Gleb": "Yes? Say the command", the next sentence within 8 s
 is the command; several "Okay Gleb, ..." in one breath each run); `ok: false` means `message` says what's wrong ("Say a time: ...").
-For the page: when `last.id` changes, show "Heard: {text}" and `message` for a few seconds; on a selfie show
-`qr_svg`; sound and break already come through `sound` / `break_until`.
+The page (done, Gleb): "Listening…" while `listening`; when `last.id` changes a card "Gleb heard" shows `text` and
+`message` (8 s, a selfie's `qr_svg` for 60 s) and the display **says** `message` (speech synthesis, English). Answers
+never contain the wake words, and the laptop microphone is muted while the display talks, so Gleb never answers himself.
 
 ### Frontend flow (claude-3 / Martha; every call above is live on `uvicorn app.main:app`)
 1. **Login page:** `POST /api/login` or `POST /api/register`, then the main page. On load, `GET /api/me`; 401 →
