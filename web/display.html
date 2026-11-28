@@ -14,7 +14,9 @@
   never recorded or sent.
   Voice commands ("Okay Gleb, ...", heard by the backend, app/voice.py): "Listening..." while someone talks, then the
   answer on a card and said out loud (speech synthesis); a selfie shows its QR code.
-  URL options: room, token, water=<minutes> (default 45), demo=1 (keys W = break reminder, F = fire alarm test).
+  Selfie: the board camera (the laptop webcam is that camera in Velxio, so the page doesn't open it): a live preview
+  from /camera and the photo from the same frames. webcam=1 uses this device's own webcam instead (display on a phone).
+  URL options: room, token, webcam=1, water=<minutes> (default 45), demo=1 (keys W = break reminder, F = fire alarm test).
   API: docs/PLAN.md, "Room display".
 -->
 <style>
@@ -228,6 +230,7 @@
     <div class="sheet-body">
       <div class="cam" id="cam">
         <video id="video" autoplay playsinline muted></video>
+        <img id="live" class="hidden" alt="">
         <img id="shot" class="hidden" alt="">
         <div class="camnote hidden" id="camNote"></div>
         <div class="count hidden" id="count" aria-live="assertive"></div>
@@ -366,6 +369,7 @@
       selfie_title: "Group selfie", selfie_lead: "Get everyone into the picture. The photo is taken three seconds after you press the button.",
       shoot: "Take the photo", retake: "Retake", selfie_exp: "Scan to download. Deleted at {t}.",
       cam_none: "No webcam found. The room camera will take the photo.", cam_starting: "Starting the camera…",
+      cam_off: "The room camera isn't live right now. Is the board running with its camera on?",
       selfie_fail: "Couldn't take the photo: {e}",
       break_title: "Take a break", break_lead: "The room stays yours while everyone steps out. It won't be released as empty.",
       minutes_label: "minutes", start_break: "Start the break", break_held: "The room is held for you", back_by: "Back by {t}",
@@ -404,6 +408,7 @@
       selfie_title: "Gruppen-Selfie", selfie_lead: "Alle ins Bild! Das Foto wird drei Sekunden nach dem Drücken gemacht.",
       shoot: "Foto machen", retake: "Nochmal", selfie_exp: "Zum Laden scannen. Gelöscht um {t}.",
       cam_none: "Keine Webcam gefunden. Die Raumkamera macht das Foto.", cam_starting: "Kamera startet…",
+      cam_off: "Die Raumkamera ist gerade nicht live. Läuft das Board mit Kamera?",
       selfie_fail: "Foto nicht möglich: {e}",
       break_title: "Pause machen", break_lead: "Der Raum bleibt deiner, während alle kurz rausgehen. Er wird nicht als leer freigegeben.",
       minutes_label: "Minuten", start_break: "Pause starten", break_held: "Der Raum ist für dich reserviert", back_by: "Zurück bis {t}",
@@ -828,12 +833,32 @@
   $("volDown").addEventListener("click", () => vol(-10));
   $("volUp").addEventListener("click", () => vol(10));
 
-  /* ---------- selfie (this computer's webcam; the board camera if there is none) ---------- */
+  /* ---------- selfie (the board camera; this device's webcam with ?webcam=1) ---------- */
   const video = $("video");
-  let stream = null, countdownT = 0, useBoardCam = false;
+  const OWN_WEBCAM = params.get("webcam") === "1";
+  let stream = null, countdownT = 0, useBoardCam = false, liveT = 0, liveUrl = null;
+  // the board camera, ~3 frames a second: the same camera that counts the people
+  async function liveFrame() {
+    try {
+      const res = await fetch(API + "/camera", { headers: { "X-Display-Token": TOKEN }, cache: "no-store" });
+      if (!res.ok) throw new Error();
+      const url = URL.createObjectURL(await res.blob());
+      if (liveUrl) URL.revokeObjectURL(liveUrl);
+      liveUrl = url; $("live").src = url;
+      $("live").classList.remove("hidden"); $("camNote").classList.add("hidden");
+    } catch {
+      $("live").classList.add("hidden");
+      $("camNote").textContent = t("cam_off"); $("camNote").classList.remove("hidden");
+    }
+  }
   async function camStart() {
     useBoardCam = false;
     $("camNote").textContent = t("cam_starting"); $("camNote").classList.remove("hidden");
+    if (!OWN_WEBCAM) {
+      useBoardCam = true; video.classList.add("hidden");
+      liveFrame(); liveT = setInterval(liveFrame, 350);
+      return;
+    }
     try {
       stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 }, audio: false });
       if (openSheet !== "selfie") { camStop(); return; }
@@ -844,6 +869,7 @@
     }
   }
   function camStop() {
+    clearInterval(liveT); liveT = 0;
     if (stream) { stream.getTracks().forEach((tr) => tr.stop()); stream = null; }
     video.srcObject = null;
   }
@@ -852,6 +878,7 @@
     $("count").classList.add("hidden"); $("shot").classList.add("hidden");
     $("selfieCtrl").classList.remove("hidden"); $("selfieDone").classList.add("hidden");
     if (stream) video.classList.remove("hidden");
+    if (useBoardCam && openSheet === "selfie" && !liveT) { liveFrame(); liveT = setInterval(liveFrame, 350); }
   }
   $("shoot").addEventListener("click", () => {
     if (countdownT) return;
@@ -871,6 +898,8 @@
       const data = cv.toDataURL("image/jpeg", 0.85);
       $("shot").src = data; $("shot").classList.remove("hidden"); video.classList.add("hidden");
       body = { image: data.split(",")[1] };
+    } else {
+      clearInterval(liveT); liveT = 0;   // the preview stops on the frame that becomes the photo
     }
     try {
       const r = await api("POST", "/selfie", body);

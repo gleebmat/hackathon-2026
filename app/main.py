@@ -375,6 +375,16 @@ def display_break_end(room_id: str, conn: Conn, token: DisplayToken = None):
     return {"room_id": room_id, "break_until": None}
 
 
+@app.get("/api/display/{room_id}/camera")
+def display_camera(room_id: str, conn: Conn, token: DisplayToken = None):
+    """The board camera's newest frame for the display's selfie preview (the same camera counts people)."""
+    display_room(conn, room_id, token)
+    jpeg = display.live_frame(room_id)
+    if jpeg is None:
+        raise ApiError(409, "The camera isn't live right now")
+    return Response(jpeg, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
 class SelfieRequest(BaseModel):
     image: str | None = Field(None, max_length=3_000_000)   # base64 JPEG from the display's webcam
 

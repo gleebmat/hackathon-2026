@@ -185,3 +185,13 @@ def test_window_reopens_when_the_board_restarts(monkeypatch):
     clock_now["t"] += display.RESTART_GAP + 1                              # board restarted (window still listed)
     display.heard("Z.1.04")
     assert launcher.wanted("Z.1.04")                                       # opens again
+
+
+def test_selfie_preview_from_the_board_camera(app_env):
+    # in Velxio the laptop webcam is the board's camera, so the display shows (and photographs) the board's frames
+    assert act("camera", method="get", token={}).status_code == 403
+    assert act("camera", method="get").status_code == 409                 # camera not live
+    display.camera_frame(ROOM, b"\xff\xd8frame")
+    got = act("camera", method="get")
+    assert got.status_code == 200 and got.content == b"\xff\xd8frame" and got.headers["content-type"] == "image/jpeg"
+    assert got.headers["cache-control"] == "no-store"

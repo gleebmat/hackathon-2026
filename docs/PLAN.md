@@ -206,7 +206,9 @@ lines, AAU blue (`#497284`, from the logo), no decoration; red only for SOS and 
 English or German (checked on every screen and state, overlays included), English/German (same `roomv-lang` choice as
 the website), screen-reader labels, reduced motion respected. SOS is always top right, asks "Call the police?" first,
 shows "Calling the police (133)…" for a few seconds, then "Police called" until someone presses "End emergency".
-Selfie: this computer's webcam (preview mirrored, photo not), else the board camera's frame. Sounds are synthesised
+Selfie: the **board camera** (in Velxio the laptop webcam is that camera, and a webcam can't be opened twice): live
+preview from `GET /api/display/{room}/camera` (newest board frame, display token, 409 when not live), the photo is the
+same frame; the same camera keeps counting people. `?webcam=1` uses the display device's own webcam instead. Sounds are synthesised
 in the page (Web Audio), no files; the café is murmuring voices, cups and spoons and the coffee machine.
 
 Shown without a button:

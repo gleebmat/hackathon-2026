@@ -106,6 +106,14 @@ def camera_frame(room_id: str, jpeg: bytes) -> None:
         frames[room_id] = (jpeg, time.monotonic())
 
 
+def live_frame(room_id: str) -> bytes | None:
+    """The board camera's newest frame (JPEG) if it is fresh: the display's selfie preview and photo. The laptop's
+    webcam is the board's camera in Velxio, so the display can't open it at the same time."""
+    with lock:
+        frame = frames.get(room_id)
+    return frame[0] if frame and time.monotonic() - frame[1] <= CAMERA_FRESH else None
+
+
 def take_selfie(room_id: str, now: datetime, photo: bytes | None = None) -> tuple[str, datetime] | None:
     """Keep a selfie: the photo the display took with its own webcam, else the board camera's newest frame.
     None when there's no photo and the board camera isn't live."""
