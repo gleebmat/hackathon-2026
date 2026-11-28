@@ -79,7 +79,7 @@ def test_book_by_voice(app_env):
 
 
 def test_sound_only_while_booked(app_env):
-    assert say("Okay Gleb, play rain")["message"] == "Sounds only play while the room is booked"
+    assert say("Okay Gleb, play rain")["message"] == "Sounds only play while the room is booked. Book it first"
     assert display.sound(ROOM)["kind"] == "off"
     assert book(user(1), room=ROOM, start="2026-11-27T10:00", seats=1).status_code == 201
     assert say("Okay Gleb, play rain")["ok"] and display.sound(ROOM)["kind"] == "rain"
@@ -214,3 +214,13 @@ def test_second_wake_word_misheard_in_one_breath():
     assert [c["action"] for c in voice.parse("okay gleb take picture us give gleb set a break for 10 minutes",
                                              NOW_14)] == ["selfie", "break"]
     assert "timer" not in voice.VOCAB          # "turn off the sound" was heard as "timer to sound"
+
+
+def test_clear_answers_for_the_shared_voice_account(app_env):
+    # live: "book at 21:30" at 21:27, then "play rain" and "book at 9 pm" got confusing answers
+    assert say("Okay Gleb, book the room at twenty want thirty")["message"] == f"Booked {ROOM}, 21:30-22:30, 1 person"
+    assert say("Okay Gleb, play some rain")["message"] == f"{ROOM} is booked from 21:30: sounds can play from then"
+    assert say("Okay Gleb, reserve the room at 9 pm")["message"] == f"{ROOM} is already booked from 21:30 to 22:30"
+    book(user(1), room=ROOM, start="2026-11-27T10:00", seats=1)
+    r = say("Okay Gleb, play some rain louder")
+    assert r["ok"] and display.sound(ROOM) == {"kind": "rain", "volume": 70}

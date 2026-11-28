@@ -132,6 +132,9 @@ def merge_numbers(ws: list[str]) -> list[str]:
             if n >= 20 and nxt in NUMBERS and 0 < NUMBERS[nxt] < 10 and nxt not in ("a", "an"):
                 n += NUMBERS[nxt]
                 i += 1
+            elif n >= 20 and nxt in ("want", "won"):   # Vosk: "twenty want thirty" = 21:30
+                n += 1
+                i += 1
             out.append(str(n))
         else:
             out.append(w)
@@ -240,10 +243,13 @@ def command(rest: list[str], now: datetime) -> dict:
         return {"action": "break", "minutes": minutes_in(rest)}
     if said(r"\b(selfie|self|photo|photograph|picture|pic|snapshot)\b"):
         return {"action": "selfie"}
-    if said(r"\b(louder|volume up|turn (it |the sound |the music )?up|more volume)\b"):
-        return {"action": "volume", "step": VOLUME_STEP}
-    if said(r"\b(quieter|softer|volume down|turn (it |the sound |the music )?down|less volume)\b"):
-        return {"action": "volume", "step": -VOLUME_STEP}
+    step = (VOLUME_STEP if said(r"\b(louder|volume up|turn (it |the sound |the music )?up|more volume)\b") else
+            -VOLUME_STEP if said(r"\b(quieter|softer|volume down|turn (it |the sound |the music )?down|less volume)\b")
+            else 0)
+    if kind and not said(r"\b(stop|off|mute|silence|no more)\b"):   # "play some rain louder": both
+        return {"action": "sound", "kind": kind, **({"step": step} if step else {})}
+    if step:
+        return {"action": "volume", "step": step}
     if said(r"\b(book|booking|reserve|reservation|grab)\b|\bget (me |us )?(the |this |a )?room\b"):
         return {"action": "book", "start": parse_time(rest, now)}
     if kind or said(r"\b(sound|sounds|music|noise|play|playing|put on|turn on|switch on)\b"):
@@ -272,18 +278,31 @@ def run(conn, room_id: str, cmd: dict, now: datetime, base_url: str) -> tuple[bo
     if action == "book":
         if cmd["start"] is None:
             return False, "At what time? Say for example: book the room at 3 pm, or now", {}
-        req = {"room_id": room_id, "start": cmd["start"], "hours": BOOK_HOURS, "mode": "partial",
+        start = cmd["start"]
+        # everyone books through the one "Voice booking" account: an overlapping voice booking of this room is
+        # simply "already booked" (not the account's own "you already have a booking")
+        end = start + timedelta(hours=BOOK_HOURS)
+        same = conn.execute("SELECT start, end FROM bookings WHERE user_id = ? AND room_id = ? AND status = 'active' "
+                            "AND start < ? AND end > ?", (voice_user(conn), room_id, booking.fmt(end),
+                                                          booking.fmt(start))).fetchone()
+        if same:
+            return False, f"{room_id} is already booked from {same['start'][11:16]} to {same['end'][11:16]}", {}
+        req = {"room_id": room_id, "start": start, "hours": BOOK_HOURS, "mode": "partial",
                "seats": BOOK_SEATS, "purpose": "custom", "custom_purpose": "Booked by voice"}
         b = booking.create_booking(conn, voice_user(conn), req, now)
-        start = cmd["start"]
         return True, f"Booked {room_id}, {start:%H:%M}-{start + timedelta(hours=BOOK_HOURS):%H:%M}, 1 person", \
             {"booking_id": b["id"]}
     if action == "sound":
         if cmd["kind"] is None:
             return False, "Which sound? Rain, ocean, forest, cafe, white, pink or brown noise", {}
         if cmd["kind"] != "off" and not booking.current_bookings(conn, room_id, now):
-            return False, "Sounds only play while the room is booked", {}
-        volume = display.sound(room_id)["volume"]
+            soon = conn.execute("SELECT start FROM bookings WHERE room_id = ? AND status = 'active' AND start > ? "
+                                "AND substr(start, 1, 10) = ? ORDER BY start", (room_id, booking.fmt(now),
+                                                                                 now.date().isoformat())).fetchone()
+            if soon:
+                return False, f"{room_id} is booked from {soon['start'][11:16]}: sounds can play from then", {}
+            return False, "Sounds only play while the room is booked. Book it first", {}
+        volume = max(0, min(100, display.sound(room_id)["volume"] + cmd.get("step", 0)))
         display.set_sound(room_id, cmd["kind"], volume)
         return True, "Sound off" if cmd["kind"] == "off" else f"Playing {cmd['kind']}", {"sound": cmd["kind"]}
     if action == "volume":
