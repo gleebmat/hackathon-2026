@@ -197,6 +197,8 @@ class Launcher:
         self.windows[room_id] = subprocess.Popen([
             self.browser, f"--app={self.url(room_id)}", f"--window-size={WINDOW_SIZE[0]},{WINDOW_SIZE[1]}",
             f"--user-data-dir={profile}", "--no-first-run", "--autoplay-policy=no-user-gesture-required",
+            # no "Can't update Chrome" popup over the display (an old or portable Chrome shows one)
+            "--simulate-outdated-no-au=Tue, 31 Dec 2099 23:59:59 GMT", "--no-default-browser-check",
             # the window's own profile, only ever on this page: allow webcam (selfie) and microphone (fire-alarm
             # detection) without a prompt nobody is there to click
             "--use-fake-ui-for-media-stream"])
