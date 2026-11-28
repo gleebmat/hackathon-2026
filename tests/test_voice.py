@@ -229,3 +229,16 @@ def test_clear_answers_for_the_shared_voice_account(app_env):
 
 def test_vosk_turn_of_the_sound_means_off():
     assert voice.parse("okay gleb turn of the sound", NOW_14) == [{"action": "sound", "kind": "off"}]
+
+
+def test_constant_chatter_becomes_background():
+    # a room where people talk all the time: the chatter must not keep the recorder running for ever
+    rng = np.random.default_rng(2)
+    speech = voice.Speech()
+    quiet = [rng.normal(0, 40, voice.BLOCK).astype("<i2") for _ in range(60)]
+    chatter = [rng.normal(0, 600, voice.BLOCK).astype("<i2") for _ in range(1500)]   # ~48 s of steady talk
+    cuts = [u for b in quiet + chatter for u in [speech.feed(b)] if u is not None]
+    assert len(cuts) <= 3                         # it starts once, then the chatter is the background
+    voice_close = [(np.sin(np.arange(voice.BLOCK) / 3) * 9000).astype("<i2") for _ in range(60)]
+    got = [u for b in voice_close + chatter[:60] for u in [speech.feed(b)] if u is not None]
+    assert len(got) == 1                          # a close voice still stands out and ends after it
