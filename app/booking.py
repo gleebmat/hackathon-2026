@@ -18,7 +18,7 @@ OPEN = time.min
 SLOT = timedelta(minutes=30)
 MAX_HOURS_PER_DAY = 4.0
 BOOKING_HORIZON_DAYS = 14
-BOOKABLE_BELOW = 55   # only rooms with fewer seats can be booked (lecture halls, Aula and atrium can't)
+BOOKABLE_BELOW = 55   # only rooms with fewer seats can be booked (the lecture halls can't)
 GHOST_AFTER = (timedelta(seconds=int(os.environ["GHOST_RELEASE_SECONDS"]))
                if "GHOST_RELEASE_SECONDS" in os.environ
                else timedelta(minutes=int(os.environ.get("GHOST_RELEASE_MIN", "10"))))
@@ -210,7 +210,7 @@ def room_state(conn: sqlite3.Connection, room: sqlite3.Row, now: datetime) -> di
     if room["closed"]:
         status = "closed"
     elif not bookable:
-        status = "unbookable"   # lecture halls, Aula, atrium: live status only (BOOKABLE_BELOW)
+        status = "unbookable"   # lecture halls: live status only (BOOKABLE_BELOW)
     elif deadlines:
         status = "ghost"
     elif exclusive or (current and seats_free == 0):
@@ -347,8 +347,13 @@ def _norm(s: str) -> str:
     return "".join(ch for ch in s.lower() if ch.isalnum())
 
 
+# Room types in German, so "Seminarraum" or "Hörsaal" find rooms too (the map data names them in English).
+NAMES_DE = {"Seminar room": "seminarraum", "Lecture hall": "hörsaal", "Computer room": "computerraum",
+            "Group work room": "gruppenarbeitsraum", "Student work room": "studierendenarbeitsraum"}
+
+
 def search_rank(room: sqlite3.Row, q: str) -> int | None:
-    """Lower is better; None means no match. '107a', 'v.1.07a' and 'V 1 07a' all find V.1.07a; '104' finds
+    """Lower is better; None means no match. 'z104', 'z.1.04' and 'Z 1 04' all find Z.1.04; '104' finds
     Z.1.04 and V.1.04 (the building letter may be left out)."""
     nq, nid, name = _norm(q), _norm(room["id"]), room["name"].lower()
     label = _norm(room["label"] or "")
@@ -360,9 +365,10 @@ def search_rank(room: sqlite3.Row, q: str) -> int | None:
         return 1
     if nq in nid:
         return 2
-    if name.startswith(q.strip().lower()):
+    text, name_de = q.strip().lower(), NAMES_DE.get(room["name"], "")
+    if name.startswith(text) or (name_de and name_de.startswith(text)):
         return 3
-    if q.strip().lower() in name:
+    if text in name or (name_de and text in name_de):
         return 4
     return None
 

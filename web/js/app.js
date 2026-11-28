@@ -991,7 +991,7 @@ function renderSuggestions(q) {
   const list = $("search-list");
   list.innerHTML = search.results.length
     ? search.results.map((r, i) => `<li role="option" id="sug-${i}" data-room="${esc(r.id)}" aria-selected="${i === search.active}">
-        <span class="sug-id">${highlight(r.id, q)}</span><span class="sug-name">${highlight(r.name, q)}</span>
+        <span class="sug-id">${highlight(r.label || r.id, q)}</span><span class="sug-name">${highlight(r.label ? `${r.id} · ${r.name}` : r.name, q)}</span>
         <span class="pill ${esc(r.status)}">${STATUS[r.status] && ["closed", "unbookable"].includes(r.status) ? STATUS[r.status] : t("n_free", { n: r.seats_free })}</span></li>`).join("")
     : `<li class="sug-empty">${t("no_match", { q: esc(q) })}</li>`;
   list.classList.remove("hidden");

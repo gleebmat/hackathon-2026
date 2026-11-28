@@ -68,7 +68,7 @@ API docs: http://localhost:8000/docs. The map alone: http://localhost:8000/map3d
   and suggestions, and the campus simulator doesn't book them. People sitting in a room without a booking take seats from
   sharers but **don't block booking the whole room** (a private booking just moves them out).
 - **Room display (board room):** the board has no display or speaker, so when it runs the backend opens a small
-  window (Edge or Chrome) that acts as its touch display: book-a-room QR, soundscapes, selfie QR (your webcam),
+  window (Edge or Chrome) that acts as its touch display: book-a-room QR, soundscapes, selfie QR (board camera),
   take a break, SOS (simulated police call), a break reminder every 45 min and a fire-alarm alert for deaf students
   (from the alarm's sound); a sideways-scrolling row of big buttons sized for the E84 kit's 4.3" 800x480 screen
   (`web/display.html`, API in `docs/PLAN.md`, "Room display"). It closes when the board stops. **On another device**
