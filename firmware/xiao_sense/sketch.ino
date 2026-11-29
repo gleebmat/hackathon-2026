@@ -520,13 +520,21 @@ void setup() {
   mqttReady();
 }
 
+// Reads every waiting MQTT message: PubSubClient takes one per loop() call, and a frame takes longer than
+// FRAME_EVERY_MS, so with one call per frame the board fell behind the backend's count answers and the door light,
+// and switched to its backup count although the backend was counting.
+void pollMqtt() {
+  for (int i = 0; i < 10 && net.available(); i++) mqtt.loop();
+  mqtt.loop();   // keep-alive, also when nothing waits
+}
+
 uint32_t lastFrame = 0, sent = 0, failed = 0;
 bool countedByServer = false;                        // for the serial message when the counter changes
 
 void loop() {
   while (millis() - lastFrame < FRAME_EVERY_MS) {   // speech goes out as soon as it is there
     sendSpeech();
-    mqtt.loop();
+    pollMqtt();
     showLight();
     delay(20);
   }
@@ -563,6 +571,6 @@ void loop() {
   json += "}";
   if (mqttReady()) mqtt.publish(readingsTopic.c_str(), json.c_str());
   Serial.println(json);
-  mqtt.loop();
+  pollMqtt();
   showLight();
 }
