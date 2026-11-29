@@ -23,13 +23,14 @@ log = logging.getLogger(__name__)
 TOPIC = "aau-hack26/backends"
 EVERY = 3.0          # seconds between announcements
 ALIVE = 10.0         # a backend not heard for this long is gone
-SETTLE = 2 * EVERY   # after our start: wait to hear the others before taking the board
+SETTLE = 2 * EVERY   # once connected: wait to hear the others before taking the board
 
 ID = secrets.token_hex(4)
 _flag = os.environ.get("BOARD_HOST")
 HOST = _flag == "1" if _flag in ("0", "1") else (Path(__file__).resolve().parent.parent / "board_host").exists()
 SINCE = 0.0 if HOST else time.time()   # the board's own laptop goes first
 started: float | None = None                  # time.monotonic() when announcing began (None: no MQTT, e.g. tests)
+connected: float | None = None                # time.monotonic() our own announcement first came back from the broker
 others: dict[str, tuple[float, float]] = {}   # id -> (their start time, time.monotonic() we last heard them)
 lock = threading.Lock()
 
@@ -40,7 +41,11 @@ def heard(payload: bytes) -> None:
         other, since = str(data["id"]), float(data["since"])
     except Exception:
         return
-    if other != ID:
+    global connected
+    if other == ID:   # subscribed and the broker works: from now on we hear the others too
+        if connected is None:
+            connected = time.monotonic()
+    else:
         with lock:
             others[other] = (since, time.monotonic())
 
@@ -50,7 +55,7 @@ def leader() -> bool:
     if started is None:
         return True
     now = time.monotonic()
-    if now - started < SETTLE:
+    if connected is None or now - connected < SETTLE:   # MQTT connects in the background, often after several seconds
         return False
     with lock:
         return not any(now - at <= ALIVE and (since, other) < (SINCE, ID) for other, (since, at) in others.items())
@@ -69,7 +74,7 @@ def start(publish) -> None:
                 publish(TOPIC, message)
             except Exception:
                 log.exception("backend announcement not sent")
-            if time.monotonic() - started >= SETTLE and leader() != was:
+            if connected is not None and time.monotonic() - connected >= SETTLE and leader() != was:
                 was = leader()
                 log.warning("this backend %s", ("serves the board (display window, door light, count answers)" +
                                                  (", as its host (BOARD_HOST)" if HOST else "")) if was else

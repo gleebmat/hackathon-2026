@@ -275,3 +275,29 @@ def test_voice_booking_goes_to_whoever_has_the_room_now(app_env):
     assert voice_booking["start"][11:16] == "15:00"
     assert s1.delete(f"/api/bookings/{r['booking_id']}").status_code in (200, 204)   # and Student 1 can cancel it
     assert all(b["id"] != r["booking_id"] or b["status"] == "cancelled" for b in s1.get("/api/bookings/mine").json())
+
+
+def test_gpu_without_cuda_libraries_falls_back_to_the_cpu(monkeypatch):
+    """An NVIDIA card without the CUDA libraries loads Whisper fine and fails on the first run: catch that at start."""
+    import ctranslate2
+    import faster_whisper
+
+    class Whisper:
+        def __init__(self, name, device, compute_type):
+            self.device = device
+
+        def transcribe(self, audio, **options):
+            def segments():
+                if options.get("vad_filter"):   # the VAD finds no speech in noise: the model never runs
+                    return
+                if self.device == "cuda":
+                    raise RuntimeError("Library cublas64_12.dll is not found or cannot be loaded")
+                yield from ()
+            return segments(), None
+
+    monkeypatch.setattr(faster_whisper, "WhisperModel", Whisper)
+    monkeypatch.setattr(ctranslate2, "get_cuda_device_count", lambda: 1)
+    listener = voice.Voice.__new__(voice.Voice)
+    listener.model_name = "small.en"
+    listener.load_whisper()
+    assert listener.device == "CPU" and listener.model.device == "cpu"

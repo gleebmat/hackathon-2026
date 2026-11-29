@@ -502,8 +502,10 @@ class Voice:
 
     def warm_up(self) -> None:
         """One run on a second of faint noise at start, so the first real command isn't slow (~8 s: the GPU's
-        libraries and kernels load on first use). Silence wouldn't do: transcribe() drops runs of zeros."""
-        self.transcribe(np.random.default_rng(0).normal(0, 30, RATE).astype("<i2").tobytes())
+        libraries and kernels load on first use) and a GPU without the CUDA libraries fails here, not on every
+        command. Without the VAD filter: it would find no speech in the noise and the model would never run."""
+        noise = np.random.default_rng(0).normal(0, 0.001, RATE).astype(np.float32)
+        list(self.model.transcribe(noise, language="en", beam_size=1, vad_filter=False)[0])
 
     def work(self) -> None:
         try:

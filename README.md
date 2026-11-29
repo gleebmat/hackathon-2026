@@ -45,11 +45,14 @@ a webcam and a microphone. An NVIDIA graphics card is optional (faster voice com
 git clone https://github.com/gleebmat/hackathon-2026
 cd hackathon-2026
 python -m venv .venv
-.venv\Scripts\activate             # macOS/Linux: source .venv/bin/activate
+.venv\Scripts\activate             # macOS/Linux: source .venv/bin/activate (see below if PowerShell refuses)
 pip install -r requirements.txt     # about 1.5 minutes
 python tools/demo_data.py           # optional: a week of bookings and ratings, so the site looks used
 uvicorn app.main:app
 ```
+
+If PowerShell says "running scripts is disabled on this system", run `Set-ExecutionPolicy -Scope Process Bypass`
+once in that window and activate again (or use `cmd`).
 
 Open http://localhost:8000 and log in as `student1@edu.aau.at`, password `demo` (also `student2`..`student4`).
 The first start downloads the Whisper speech model (~460 MB). Everything except the board room works now.
@@ -73,7 +76,8 @@ shows **LIVE**, and a room display window opens on the laptop.
 **3. Room display:** opens by itself while the board runs. Its link is in `display_url.txt`; add `&demo=1` for the
 demo keys (W break reminder, F fire alarm, B pause the server's count so the board counts by itself).
 
-**4. Public link (optional, for phones):** `winget install --id Cloudflare.cloudflared`, then with the backend
+**4. Public link (optional, for phones):** `winget install --id Cloudflare.cloudflared` (macOS:
+`brew install cloudflared`), then with the backend
 running `python tools/tunnel.py`; it prints a `https://...trycloudflare.com` address.
 
 **Try the main scenario:** book Z.1.04 for now, then step out of the webcam's view: after 5 s the booking turns
@@ -85,6 +89,10 @@ Come back in view and the count shows 1. Say "Okay Gleb, play rain" or "Okay Gle
   always serve the board, an empty file `board_host` in the repo folder makes it take over from others.
 - Voice commands use the laptop's default microphone. Whisper runs on an NVIDIA GPU (~0.5 s) after
   `pip install nvidia-cublas-cu12 "nvidia-cudnn-cu12==9.*"`, otherwise on the CPU (~3 s).
+- People detection runs on the CPU (~0.3 s per frame) after a plain install, since the speech library pulls in the
+  CPU-only `onnxruntime`. On Windows, any graphics card makes it ~10x faster:
+  `pip uninstall -y onnxruntime onnxruntime-directml` then `pip install onnxruntime-directml==1.24.4`; the
+  backend's log then says `yolo11s_640.onnx on the GPU (DirectML)`.
 - The frame encryption key (`frame_key.h`) is in the repo on purpose so the board works out of the box; make a new
   one with `python tools/make_frame_key.py` for real use.
 - All settings have working defaults; optional ones are listed in `.env.example` (set them as environment variables).
@@ -98,7 +106,7 @@ Come back in view and the count shows 1. Say "Okay Gleb, play rain" or "Okay Gle
 | `firmware/xiao_sense/` | board firmware and its two models |
 | `models/` | YOLO11s for the laptop, the board's models as `.tflite` |
 | `tools/` | demo data, public tunnel, 3D campus builder, model and key helpers |
-| `tests/` | 189 automated tests |
+| `tests/` | 193 automated tests |
 | `docs/` | `DETAILS.md` (every feature, board, models, troubleshooting), `PLAN.md` (spec and API) |
 
 Team: Gleb (backend, voice), Thomas (board, 3D map), Marta (website), Arshia (room display, models).

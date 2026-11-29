@@ -10,6 +10,7 @@ from app import display, hosts
 @pytest.fixture
 def running(monkeypatch):
     monkeypatch.setattr(hosts, "started", time.monotonic() - 60)   # announcing for a minute
+    monkeypatch.setattr(hosts, "connected", time.monotonic() - 60)
     monkeypatch.setattr(hosts, "others", {})
     monkeypatch.setattr(hosts, "SINCE", 1000.0)
 
@@ -46,8 +47,19 @@ def test_own_and_broken_announcements_are_ignored(running):
 
 def test_waits_to_hear_the_others_after_starting(monkeypatch):
     monkeypatch.setattr(hosts, "started", time.monotonic())
+    monkeypatch.setattr(hosts, "connected", time.monotonic())
     monkeypatch.setattr(hosts, "others", {})
     assert not hosts.leader()
+
+
+def test_slow_broker_connection_doesnt_take_the_board(monkeypatch):
+    """Long after starting, but MQTT still connecting: nobody heard yet doesn't mean nobody is there."""
+    monkeypatch.setattr(hosts, "started", time.monotonic() - 60)
+    monkeypatch.setattr(hosts, "connected", None)
+    monkeypatch.setattr(hosts, "others", {})
+    assert not hosts.leader()
+    announce(hosts.ID, hosts.SINCE)   # our own announcement comes back: connected, the settle time starts now
+    assert hosts.connected is not None and not hosts.leader()
 
 
 def test_no_display_window_on_the_second_laptop(running, monkeypatch):

@@ -210,6 +210,18 @@ def test_display_window_only_for_the_board_room(monkeypatch):
         state.clear()
 
 
+def test_display_browser_found_on_macos_and_linux(tmp_path, monkeypatch):
+    for name in ("DISPLAY_BROWSER", "ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(display.shutil, "which", lambda name: "/usr/bin/google-chrome" if name == "google-chrome" else None)
+    assert display.find_browser() == "/usr/bin/google-chrome"
+    chrome = tmp_path / "Google Chrome"
+    chrome.touch()
+    monkeypatch.setattr(display.shutil, "which", lambda name: None)
+    monkeypatch.setattr(display, "MAC_BROWSERS", (tmp_path / "Microsoft Edge", chrome))
+    assert display.find_browser() == str(chrome)
+
+
 def test_demo_pauses_the_server_count(app_env):
     from app import vision
     c = TestClient(main.app)

@@ -41,6 +41,8 @@ OFFLINE_AFTER = 10.0        # seconds without a reading before the board counts 
 WINDOW_CLOSE_AFTER = 60.0
 RESTART_GAP = 30.0          # seconds without a reading, then readings again: the board was (re)started (> its bursts)
 WINDOW_SIZE = (800, 520)    # the E84 kit's 4.3" 800x480 screen plus the title bar (the page scales to any size)
+MAC_BROWSERS = (Path("/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"),
+                Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"))
 
 
 
@@ -168,13 +170,16 @@ def find_browser() -> str | None:
     """DISPLAY_BROWSER, else Edge or Chrome (both have the chromeless --app window)."""
     if os.environ.get("DISPLAY_BROWSER"):
         return os.environ["DISPLAY_BROWSER"]
-    for name in ("msedge", "chrome"):
+    for name in ("msedge", "chrome", "microsoft-edge", "google-chrome", "chromium", "chromium-browser"):
         if found := shutil.which(name):
             return found
     for base in (os.environ.get("ProgramFiles(x86)"), os.environ.get("ProgramFiles"), os.environ.get("LOCALAPPDATA")):
         for exe in (Path("Microsoft/Edge/Application/msedge.exe"), Path("Google/Chrome/Application/chrome.exe")):
             if base and (Path(base) / exe).exists():
                 return str(Path(base) / exe)
+    for app in MAC_BROWSERS:
+        if app.exists():
+            return str(app)
     return None
 
 
