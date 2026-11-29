@@ -128,6 +128,10 @@ and left items (yes/no) reach the website. 50 tests pass. Runbook: `README.md`.
   were already in main through later PRs.
 - Gleb (29 Nov): two laptops running the backend both opened the display (both hear the board on the public broker).
   Now only the backend started first serves the board: display window and door light (`app/hosts.py`).
+  Full test with the board in Velxio: it read one MQTT message per frame and fell behind the count answers (switched
+  to its backup count every ~15 s): it now reads all waiting ones (no switch in 90 s, ~1 frame/s instead of ~0.6). Its
+  speech flag stayed on with a steady sound (Velxio's test tone): the background now follows loud stretches too.
+  Voice: "booked"/"reserved" also book (Whisper often hears "book the" as "booked the").
 
 ---
 
