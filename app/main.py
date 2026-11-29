@@ -15,7 +15,8 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError
 
-from app import assistant, auth, booking, campus_sim, clock, db, display, mqtt_feed, room_info, room_light, vision, voice
+from app import (assistant, auth, booking, campus_sim, clock, db, display, hosts, mqtt_feed, room_info, room_light,
+                 vision, voice)
 from app.booking import ApiError
 
 WEB_DIR = db.ROOT / "web"
@@ -30,8 +31,13 @@ async def lifespan(_app: FastAPI):
         detector = vision.start(vision_reading)
         listener = voice.start(vision.frame_key(), voice_command)
         mqtt_client = mqtt_feed.start(mqtt_reading, detector.submit if detector else None,
-                                      listener.submit if listener else None)
-        room_light.start(lambda topic, word: mqtt_client.publish(topic, word, retain=True))
+                                      listener.submit if listener else None, hosts.heard)
+        hosts.start(mqtt_client.publish)
+
+        def door_light(topic: str, word: str) -> None:
+            if hosts.leader():   # only the backend that serves the board (app/hosts.py)
+                mqtt_client.publish(topic, word, retain=True)
+        room_light.start(door_light)
     display.start(int(os.environ.get("PORT", "8000")))
     yield
     if mqtt_client:

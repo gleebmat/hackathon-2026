@@ -4,6 +4,7 @@ and the backend subscribes, so the laptop never has to be reachable from the int
 Topic: aau-hack26/rooms/<room_id>/readings   Payload: the same JSON as POST /api/readings.
 Topic: aau-hack26/rooms/<room_id>/frame      Payload: an encrypted camera JPEG (app/vision.py).
 Topic: aau-hack26/rooms/<room_id>/audio      Payload: encrypted speech from the microphone (app/voice.py).
+Topic: aau-hack26/backends                   Every backend announces itself here (app/hosts.py): one serves the board.
 Topic: aau-hack26/rooms/<room_id>/count      Sent by the backend: {"people": n} for every frame it counted. The board
 counts by itself while these stop (firmware/xiao_sense/sketch.ino).
 Settings: MQTT_HOST (default broker.hivemq.com), MQTT_PORT (1883), MQTT_TOPIC (aau-hack26/rooms/+/readings),
@@ -18,6 +19,8 @@ import os
 from collections.abc import Callable
 
 import paho.mqtt.client as mqtt
+
+from app import hosts
 
 log = logging.getLogger(__name__)
 COUNT_TOPIC = os.environ.get("MQTT_COUNT_TOPIC", "aau-hack26/rooms/{room}/count")
@@ -35,7 +38,8 @@ def publish_count(room_id: str, people: int) -> None:
 
 
 def start(handle: Callable[[dict], None], frame: Callable[[str, bytes], None] | None = None,
-          audio: Callable[[str, bytes], None] | None = None) -> mqtt.Client:
+          audio: Callable[[str, bytes], None] | None = None,
+          backend: Callable[[bytes], None] | None = None) -> mqtt.Client:
     host = os.environ.get("MQTT_HOST", "broker.hivemq.com")
     port = int(os.environ.get("MQTT_PORT", "1883"))
     topic = os.environ.get("MQTT_TOPIC", "aau-hack26/rooms/+/readings")
@@ -50,6 +54,8 @@ def start(handle: Callable[[dict], None], frame: Callable[[str, bytes], None] | 
             c.subscribe(frame_topic)
         if audio:
             c.subscribe(audio_topic)
+        if backend:
+            c.subscribe(hosts.TOPIC)
 
     def on_message(_c, _userdata, msg):
         if msg.retain:
@@ -59,6 +65,9 @@ def start(handle: Callable[[dict], None], frame: Callable[[str, bytes], None] | 
             return
         if audio and mqtt.topic_matches_sub(audio_topic, msg.topic):
             audio(msg.topic.split("/")[-2], msg.payload)
+            return
+        if backend and msg.topic == hosts.TOPIC:
+            backend(msg.payload)
             return
         try:
             data = json.loads(msg.payload)

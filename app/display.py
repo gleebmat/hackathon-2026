@@ -22,6 +22,8 @@ from pathlib import Path
 
 import segno
 
+from app import hosts
+
 log = logging.getLogger(__name__)
 ROOT = Path(__file__).resolve().parent.parent
 TUNNEL_FILE = ROOT / "tunnel_url.txt"   # written by tools/tunnel.py while the public tunnel runs
@@ -209,12 +211,12 @@ class Launcher:
 
     def close(self, room_id: str) -> None:
         self.windows.pop(room_id).terminate()
-        log.warning("display: board %s offline, display window closed", room_id)
+        log.warning("display: display window for %s closed (board offline, or another laptop serves it)", room_id)
 
     def wanted(self, room_id: str) -> bool:
         """The board runs and its window doesn't: open one, unless someone closed it since the board started (to use
         the display on another device); a board restart opens it again."""
-        if not online(room_id) or not self.browser:
+        if not online(room_id) or not self.browser or not hosts.leader():   # one laptop shows it (app/hosts.py)
             return False
         window = self.windows.get(room_id)
         return window is None or (window.poll() is not None
@@ -226,7 +228,7 @@ class Launcher:
                 for room_id in list(board_seen):
                     if self.wanted(room_id):
                         self.open(room_id)
-                    elif quiet_for(room_id) > WINDOW_CLOSE_AFTER and room_id in self.windows:
+                    elif room_id in self.windows and (quiet_for(room_id) > WINDOW_CLOSE_AFTER or not hosts.leader()):
                         self.close(room_id)
             except Exception:   # one failed launch must not stop the windows for good
                 log.exception("display: window launch failed")

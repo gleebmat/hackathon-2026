@@ -126,6 +126,8 @@ and left items (yes/no) reach the website. 50 tests pass. Runbook: `README.md`.
   count topics side by side) and Martha's furniture for every room (room panel: one folded "Features" line with
   furniture and Arshia's tags). RANKING.md folded into PLAN.md ("Jury rubric"). #33 and tom/map3d-tunnels-compass
   were already in main through later PRs.
+- Gleb (29 Nov): two laptops running the backend both opened the display (both hear the board on the public broker).
+  Now only the backend started first serves the board: display window and door light (`app/hosts.py`).
 
 ---
 

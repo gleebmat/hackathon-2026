@@ -106,6 +106,9 @@ favourites); run it again for fresh data, `--clear` removes it.
   the link keeps working after restarts (token in `display_token.txt`). Chrome somewhere else:
   set `DISPLAY_BROWSER`. Without the board: `$env:DISPLAY_TOKEN='dev-display'`, start the backend, open
   http://localhost:8000/display.html?room=Z.1.04&token=dev-display.
+  **Two laptops running the backend** (same public broker): only the one started first opens the display window and
+  sends the door light (`app/hosts.py`); the other one's website still works. Best: run one backend and open its
+  public link everywhere else.
 - **Voice commands:** start the sentence with "Okay Gleb", then "book the room at 3 pm", "play rain", "take a
   selfie" or "set a break for 10 minutes", while the board runs (Mic button on in Velxio). The board's microphone is
   the listening signal ("Listening…" on the display); the laptop's microphone records the sentence (Velxio's simulated one loses

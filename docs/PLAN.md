@@ -172,7 +172,8 @@ The XIAO has no display or speaker, so a small window on the laptop pretends to 
 display (800x480). The board sends `"display": true` in its readings (`HAS_DISPLAY` in the sketch); while it does, the
 backend opens a chromeless Edge/Chrome window (800x520) on `/display.html?room=Z.1.04&token=<token>` and closes it ~60 s after the
 board stops (`DISPLAY_WINDOW=0` turns this off, `DISPLAY_BROWSER` = browser path, `DISPLAY_TOKEN` fixes the token;
-the log prints the URL to open it by hand). Sound plays in that window (laptop speakers). Actions send the token from
+the log prints the URL to open it by hand). With several backends on the broker only the one started first opens it
+and sends the door light: each announces `{"id", "since"}` on `aau-hack26/backends` every 3 s (`app/hosts.py`). Sound plays in that window (laptop speakers). Actions send the token from
 the page URL as header `X-Display-Token` (403 without it). QR codes use the public address (`tools/tunnel.py`).
 
 | Method | Path | What it does |
