@@ -210,10 +210,8 @@ are taken: buttons or other parts go on other pins (D2 and up).
 so the jury and anyone who clones the repo can run board + backend right away; it may be shared. Anyone with it can
 decrypt the camera frames on the public broker, so for real use make a new key (`python tools/make_frame_key.py`),
 put it in the Velxio project and keep it out of git.
-1. Start the backend with short demo timers:
-   ```powershell
-   $env:GHOST_GRACE_SECONDS = '5'; $env:GHOST_RELEASE_SECONDS = '15'; uvicorn app.main:app
-   ```
+1. Start the backend (`uvicorn app.main:app`). Ghost timing is the demo one on every laptop: violet after 5 s
+   empty, released after 15 s (`GHOST_GRACE_SECONDS`, `GHOST_RELEASE_SECONDS`).
 2. In Velxio, under the board, switch on **Camera** (your webcam) and **Mic** (your microphone; when it's off you
    get a 440 Hz test tone), allow both in Chrome, then **Run**. The serial monitor shows `CAM OK (320x240)`,
    `FRAMES ON`, `MIC OK`, `WIFI OK`, then one `frame N bytes -> sent` line per frame.

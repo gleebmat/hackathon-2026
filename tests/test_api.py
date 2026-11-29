@@ -30,6 +30,8 @@ def app_env(tmp_path, monkeypatch, time_now):
     monkeypatch.setattr(display, "TUNNEL_FILE", tmp_path / "no-tunnel.txt")   # QR codes use the test address
     monkeypatch.setattr(db, "CAMPUS_JSON", tmp_path / "missing.json")  # use the built-in V floor 1 rooms
     monkeypatch.setattr(booking, "BOARD_ROOM", "V.1.07a")
+    monkeypatch.setattr(booking, "GHOST_GRACE", timedelta(seconds=60))   # real-use timing (the default is the demo's)
+    monkeypatch.setattr(booking, "GHOST_AFTER", timedelta(minutes=10))
     with TestClient(main.app):
         yield
 

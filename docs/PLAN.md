@@ -101,7 +101,7 @@ there); a trained FOMO model for faster item checks.
 **Demo notes**
 - In Velxio: click **Camera** and **Mic** under the board (allow them in Chrome), then Run. Use the team project
   TODAREISTODO (`README.md`).
-- Start the backend with `GHOST_GRACE_SECONDS=5` and `GHOST_RELEASE_SECONDS=15` for a fast ghost release.
+- Ghost timing is 5 s until violet and 15 s until release by default (`GHOST_GRACE_SECONDS`, `GHOST_RELEASE_SECONDS`).
 - Keep the view empty after Run until serial prints `Empty-room baseline ready`.
 - Pitch wording: presence, noise and left items are computed on the board; only small JSON readings leave it.
   The people count is slow in the simulator (~45 s); say so if you show it.
@@ -407,7 +407,7 @@ demonstrate.**
 4. Leave a bottle or bag in view: "something left behind" on the website.
 5. On the display: "take a break" turns the LED **blue**. SOS: **red flashing**.
 
-Start the backend with short timers for this (`GHOST_GRACE_SECONDS=5`, `GHOST_RELEASE_SECONDS=15`). Run only **one**
+The short timers (5 s violet, 15 s release) are the default. Run only **one**
 backend while the board runs (each backend publishes the light to the same topic).
 
 ### The pitch: why AAU should buy these boards

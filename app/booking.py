@@ -19,10 +19,10 @@ SLOT = timedelta(minutes=30)
 MAX_HOURS_PER_DAY = 4.0
 BOOKING_HORIZON_DAYS = 14
 BOOKABLE_BELOW = 55   # only rooms with fewer seats can be booked (the lecture halls can't)
-GHOST_AFTER = (timedelta(seconds=int(os.environ["GHOST_RELEASE_SECONDS"]))
-               if "GHOST_RELEASE_SECONDS" in os.environ
-               else timedelta(minutes=int(os.environ.get("GHOST_RELEASE_MIN", "10"))))
-GHOST_GRACE = timedelta(seconds=int(os.environ.get("GHOST_GRACE_SECONDS", "60")))
+# Ghost booking (booked, nobody there): violet after GHOST_GRACE empty, released GHOST_AFTER after the room got empty.
+# Short for the demo, the same on every laptop; real use would be about 1 and 15 minutes (set them in .env).
+GHOST_AFTER = timedelta(seconds=int(os.environ.get("GHOST_RELEASE_SECONDS", "15")))
+GHOST_GRACE = timedelta(seconds=int(os.environ.get("GHOST_GRACE_SECONDS", "5")))
 BOARD_STALE = timedelta(seconds=10)   # board readings older than this are not used (ghost timers survive short gaps)
 LIVE_STALE = timedelta(seconds=3)     # the board sends every ~0.6 s: 3 s without a reading = shown as offline
 SENSOR_STALE = timedelta(minutes=2)
