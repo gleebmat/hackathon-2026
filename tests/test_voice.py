@@ -242,3 +242,8 @@ def test_constant_chatter_becomes_background():
     voice_close = [(np.sin(np.arange(voice.BLOCK) / 3) * 9000).astype("<i2") for _ in range(60)]
     got = [u for b in voice_close + chatter[:60] for u in [speech.feed(b)] if u is not None]
     assert len(got) == 1                          # a close voice still stands out and ends after it
+
+
+def test_whisper_hearing_booked_still_books():
+    for text in ("booked the room at 4 pm", "reserved this room for 4 pm"):
+        assert voice.command(voice.words_of(text), datetime(2026, 11, 27, 10, 0))["action"] == "book"

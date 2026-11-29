@@ -286,7 +286,9 @@ bool speechNow(float db) {
   static float background = 40;
   if (db < 0) return false;
   const bool loud = db > background + SPEECH_ABOVE;
-  if (!loud) background = background * 0.9 + db * 0.1;
+  // follows the room also while it is loud (slower), so a steady sound (a fan, Velxio's test tone) stops counting as
+  // speech after a few seconds instead of keeping "Listening..." on the display for good
+  background = loud ? background * 0.95 + db * 0.05 : background * 0.9 + db * 0.1;
   return loud;
 }
 

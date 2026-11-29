@@ -251,7 +251,7 @@ def command(rest: list[str], now: datetime) -> dict:
         return {"action": "sound", "kind": kind, **({"step": step} if step else {})}
     if step:
         return {"action": "volume", "step": step}
-    if said(r"\b(book|booking|reserve|reservation|grab)\b|\bget (me |us )?(the |this |a )?room\b"):
+    if said(r"\b(book|booked|books|booking|reserve|reserved|reservation|grab)\b|\bget (me |us )?(the |this |a )?room\b"):
         return {"action": "book", "start": parse_time(rest, now)}
     if kind or said(r"\b(sound|sounds|music|noise|play|playing|put on|turn on|switch on)\b"):
         if said(OFF):
